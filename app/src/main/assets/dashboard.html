@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>OpenDroidCam Remote Control</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #090d16;
+      color: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+    }
+    .container { width: 100%; max-width: 1024px; display: flex; flex-direction: column; gap: 14px; }
+    .header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .title { display: flex; align-items: center; gap: 10px; }
+    .title h2 { margin: 0; font-size: 20px; }
+    .badge {
+      background: #1e293b; border: 1px solid #334155; padding: 4px 12px;
+      border-radius: 999px; font-size: 12px; font-weight: 600; color: #38bdf8;
+    }
+    .badge.live { background: rgba(34,197,94,0.16); border-color: #22c55e; color: #4ade80; }
+    .video-wrap {
+      width: 100%; background: #000; border-radius: 14px; overflow: hidden;
+      border: 1px solid #1e293b; display: flex; justify-content: center;
+    }
+    .video-wrap img { max-width: 100%; max-height: 58vh; display: block; object-fit: contain; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: #111827; border: 1px solid #1e293b; border-radius: 12px;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .card h3 { margin: 0; font-size: 14px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .slider-row { display: flex; flex-direction: column; gap: 4px; }
+    .slider-row label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; }
+    input[type="range"] { width: 100%; accent-color: #22c55e; }
+    button, select {
+      background: #1e293b; color: #f8fafc; border: 1px solid #334155;
+      border-radius: 8px; padding: 7px 12px; cursor: pointer; font-size: 13px;
+    }
+    button:hover { background: #334155; }
+    button.active { background: #166534; border-color: #22c55e; color: #dcfce7; }
+    button.danger { border-color: #7f1d1d; color: #fca5a5; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .endpoints {
+      background: #111827; border: 1px solid #1e293b; border-radius: 12px;
+      padding: 12px 14px; font-size: 13px; color: #94a3b8; line-height: 1.7;
+    }
+    code {
+      background: #0f172a; border: 1px solid #1e293b; padding: 2px 6px;
+      border-radius: 5px; color: #38bdf8; font-family: ui-monospace, monospace;
+    }
+    .err { color: #fca5a5; font-size: 12px; display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="title">
+        <h2>OpenDroidCam</h2>
+        <span class="badge live" id="liveBadge">LIVE</span>
+      </div>
+      <span class="badge" id="stats">Connecting...</span>
+    </div>
+
+    <div class="err" id="errorBanner"></div>
+
+    <div class="video-wrap">
+      <img src="/video" alt="OpenDroidCam Live Stream"/>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Camera &amp; Stream</h3>
+        <div class="row">
+          <button onclick="ctl('switch_camera')">Switch Camera</button>
+          <button id="btnTorch" onclick="ctl('torch')">Flash</button>
+          <button id="btnMic" onclick="ctl('mic')">Mic</button>
+          <button id="btnBlackout" onclick="ctl('blackout')">Blackout</button>
+          <button onclick="window.open('/shot.jpg','_blank')">Snapshot</button>
+        </div>
+        <div class="row">
+          <label>Res:
+            <select id="selRes" onchange="ctl('resolution', this.value)">
+              <option value="480p">480p</option>
+              <option value="720p">720p</option>
+              <option value="1080p">1080p</option>
+              <option value="4K">4K UHD</option>
+            </select>
+          </label>
+          <label>FPS:
+            <select id="selFps" onchange="ctl('fps', this.value)">
+              <option value="15">15</option>
+              <option value="24">24</option>
+              <option value="30">30</option>
+              <option value="60">60</option>
+            </select>
+          </label>
+          <label>Orient:
+            <select id="selOrient" onchange="ctl('orientation', this.value)">
+              <option value="landscape">Landscape</option>
+              <option value="portrait">Portrait</option>
+            </select>
+          </label>
+          <label>H.264:
+            <select id="selBitrate" onchange="ctl('bitrate', this.value)">
+              <option value="2">2 Mbps</option>
+              <option value="4">4 Mbps</option>
+              <option value="8">8 Mbps</option>
+              <option value="16">16 Mbps</option>
+              <option value="25">25 Mbps</option>
+            </select>
+          </label>
+        </div>
+        <div class="slider-row">
+          <label><span>JPEG Quality</span><span id="valQuality">80%</span></label>
+          <input id="rngQuality" type="range" min="30" max="98" step="1"
+                 oninput="document.getElementById('valQuality').textContent=this.value+'%'"
+                 onchange="ctl('quality', this.value)"/>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Optics &amp; Exposure</h3>
+        <div class="row">
+          <label>White Balance:
+            <select id="selWb" onchange="ctl('wb', this.value)">
+              <option value="auto">Auto</option>
+              <option value="incandescent">Incandescent</option>
+              <option value="fluorescent">Fluorescent</option>
+              <option value="daylight">Daylight</option>
+              <option value="cloudy">Cloudy</option>
+              <option value="shade">Shade</option>
+            </select>
+          </label>
+          <button id="btnAeLock" onclick="ctl('ae_lock')">AE Lock</button>
+          <button id="btnAwbLock" onclick="ctl('awb_lock')">AWB Lock</button>
+          <button id="btnStab" onclick="ctl('stabilization')">Stabilize</button>
+        </div>
+        <div class="slider-row">
+          <label><span>Zoom</span><span id="valZoom">1.0x</span></label>
+          <input id="rngZoom" type="range" min="1" max="4" step="0.1"
+                 oninput="document.getElementById('valZoom').textContent=Number(this.value).toFixed(1)+'x'"
+                 onchange="ctl('zoom', this.value)"/>
+        </div>
+        <div class="slider-row">
+          <label><span>Exposure</span><span id="valExp">0</span></label>
+          <input id="rngExp" type="range" min="-6" max="6" step="1"
+                 oninput="document.getElementById('valExp').textContent=this.value"
+                 onchange="ctl('exposure', this.value)"/>
+        </div>
+        <div class="row">
+          <label><input id="chkAutoFocus" type="checkbox" checked onchange="onAutoFocusToggle(this.checked)"/> Auto Focus</label>
+        </div>
+        <div class="slider-row">
+          <label><span>Manual Focus</span><span id="valFocus">0.00</span></label>
+          <input id="rngFocus" type="range" min="0" max="1" step="0.02" disabled
+                 oninput="document.getElementById('valFocus').textContent=Number(this.value).toFixed(2)"
+                 onchange="ctl('focus', this.value)"/>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Save / Restore Parameters</h3>
+        <div class="row">
+          <span>Slot 1:</span>
+          <button onclick="ctl('preset_save', 1)">Save</button>
+          <button id="btnLoad1" onclick="ctl('preset_load', 1)">Load</button>
+        </div>
+        <div class="row">
+          <span>Slot 2:</span>
+          <button onclick="ctl('preset_save', 2)">Save</button>
+          <button id="btnLoad2" onclick="ctl('preset_load', 2)">Load</button>
+        </div>
+        <div class="row">
+          <span>Slot 3:</span>
+          <button onclick="ctl('preset_save', 3)">Save</button>
+          <button id="btnLoad3" onclick="ctl('preset_load', 3)">Load</button>
+        </div>
+        <div class="row">
+          <button class="danger" onclick="ctl('reset')">Reset to Defaults</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="endpoints" id="endpointsBox">
+      <div>MJPEG: <code id="urlMjpeg"></code> &nbsp;|&nbsp; H.264 Ultra-Low Latency: <code id="urlH264"></code> &nbsp;|&nbsp; Audio WAV: <code id="urlAudio"></code></div>
+      <div>OBS H.264 Media Source: uncheck <b>Local File</b> &rarr; Input: <code id="obsInput"></code> &rarr; Input Format: <code>h264</code> &rarr; Network Buffering: <code>0 MB</code></div>
+      <div>Low-latency preview: <code id="ffplayCmd"></code></div>
+    </div>
+  </div>
+
+  <script>
+    const dragging = new Set();
+    ['rngQuality','rngZoom','rngExp','rngFocus'].forEach(id => {
+      const el = document.getElementById(id);
+      el.addEventListener('pointerdown', () => dragging.add(id));
+      el.addEventListener('pointerup', () => dragging.delete(id));
+      el.addEventListener('change', () => dragging.delete(id));
+    });
+
+    async function ctl(cmd, val) {
+      const url = val !== undefined
+        ? `/v1/ctl?cmd=${encodeURIComponent(cmd)}&value=${encodeURIComponent(val)}`
+        : `/v1/ctl?cmd=${encodeURIComponent(cmd)}`;
+      try {
+        const res = await fetch(url);
+        const data = await res.json();
+        applyStatus(data);
+      } catch (e) {}
+    }
+
+    function onAutoFocusToggle(isAuto) {
+      if (isAuto) {
+        ctl('focus', 'auto');
+      } else {
+        ctl('focus', document.getElementById('rngFocus').value);
+      }
+    }
+
+    function applyStatus(d) {
+      const actual = (d.actualWidth && d.actualHeight) ? `${d.actualWidth}x${d.actualHeight}` : d.resolution;
+      const totalClients = (d.videoClients || 0) + (d.h264Clients || 0);
+      document.getElementById('stats').textContent =
+        `${d.resolution} (${actual}) • ${d.fps} FPS • Clients: ${totalClients} • Bat: ${d.battery}%`;
+
+      const errEl = document.getElementById('errorBanner');
+      if (d.error) {
+        errEl.style.display = 'block';
+        errEl.textContent = d.error;
+      } else {
+        errEl.style.display = 'none';
+      }
+
+      document.getElementById('selRes').value = d.resolution;
+      document.getElementById('selFps').value = String(d.targetFps);
+      document.getElementById('selOrient').value = d.orientation;
+      document.getElementById('selBitrate').value = String(d.bitrate);
+      document.getElementById('selWb').value = d.wb;
+
+      document.getElementById('btnTorch').classList.toggle('active', !!d.torch);
+      document.getElementById('btnTorch').disabled = !d.hasFlash;
+      document.getElementById('btnMic').classList.toggle('active', !!d.mic);
+      document.getElementById('btnBlackout').classList.toggle('active', !!d.blackout);
+      document.getElementById('btnAeLock').classList.toggle('active', !!d.aeLock);
+      document.getElementById('btnAwbLock').classList.toggle('active', !!d.awbLock);
+      document.getElementById('btnStab').classList.toggle('active', !!d.stabilization);
+      document.getElementById('btnStab').disabled = !d.supportsStabilization;
+
+      if (!dragging.has('rngQuality')) {
+        document.getElementById('rngQuality').value = d.quality;
+        document.getElementById('valQuality').textContent = d.quality + '%';
+      }
+
+      const rngZoom = document.getElementById('rngZoom');
+      rngZoom.min = d.minZoom;
+      rngZoom.max = d.maxZoom;
+      rngZoom.disabled = d.maxZoom <= d.minZoom;
+      if (!dragging.has('rngZoom')) {
+        rngZoom.value = d.zoom;
+        document.getElementById('valZoom').textContent = Number(d.zoom).toFixed(1) + 'x';
+      }
+
+      const rngExp = document.getElementById('rngExp');
+      rngExp.min = d.minExposure;
+      rngExp.max = d.maxExposure;
+      rngExp.disabled = d.maxExposure <= d.minExposure;
+      if (!dragging.has('rngExp')) {
+        rngExp.value = d.exposure;
+        document.getElementById('valExp').textContent = String(d.exposure);
+      }
+
+      const chkAf = document.getElementById('chkAutoFocus');
+      const rngFocus = document.getElementById('rngFocus');
+      chkAf.disabled = !d.supportsManualFocus;
+      chkAf.checked = !d.manualFocus;
+      rngFocus.disabled = !d.supportsManualFocus || !d.manualFocus;
+      if (!dragging.has('rngFocus')) {
+        rngFocus.value = d.focusDistance;
+        document.getElementById('valFocus').textContent = Number(d.focusDistance).toFixed(2);
+      }
+
+      if (Array.isArray(d.presets)) {
+        [1, 2, 3].forEach((slot, idx) => {
+          document.getElementById('btnLoad' + slot).disabled = !d.presets[idx];
+        });
+      }
+
+      const base = `http://${d.ip}:${d.port}`;
+      document.getElementById('urlMjpeg').textContent = `${base}/video`;
+      document.getElementById('urlH264').textContent = `${base}/h264`;
+      document.getElementById('urlAudio').textContent = `${base}/audio.wav`;
+      document.getElementById('obsInput').textContent = `${base}/h264`;
+      document.getElementById('ffplayCmd').textContent = `ffplay -fflags nobuffer -flags low_delay -framedrop -f h264 ${base}/h264`;
+    }
+
+    async function refreshStatus() {
+      try {
+        const res = await fetch('/v1/status');
+        const data = await res.json();
+        applyStatus(data);
+      } catch (e) {}
+    }
+
+    refreshStatus();
+    setInterval(refreshStatus, 1500);
+  </script>
+</body>
+</html>
