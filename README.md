@@ -70,3 +70,30 @@ Then connect to `http://127.0.0.1:4747/h264` or `http://127.0.0.1:4747/video`.
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+## Windows Virtual Webcam Client (Rust)
+Located in `windows-client/` (`opendroidcam-client`). Turns any OpenDroidCam stream into a native Windows Virtual Webcam (for Zoom, Google Meet, Discord, Microsoft Teams, etc.) without needing OBS Studio open.
+
+### Build
+```bash
+cd windows-client
+cargo build --release
+```
+Binary output: `windows-client/target/release/opendroidcam-client.exe`
+
+### Run
+- **Wi-Fi**:
+  ```bash
+  opendroidcam-client.exe --ip 192.168.1.50
+  ```
+- **USB (ADB)**:
+  ```bash
+  opendroidcam-client.exe --usb
+  ```
+- **Ultra-low-latency H.264 mode** (requires `ffmpeg` on `PATH`):
+  ```bash
+  opendroidcam-client.exe --ip 192.168.1.50 --h264
+  ```
+- **Auto-detect**: Running `opendroidcam-client.exe` with no arguments auto-detects a connected USB Android device or prompts for the phone's Wi-Fi IP.
+- **Backends**: `--backend auto` (default), `--backend obs` (uses the OBS Virtual Camera DirectShow filter), `--backend mf` (Windows 11 Media Foundation Virtual Camera).
+

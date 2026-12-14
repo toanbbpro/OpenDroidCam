@@ -1,0 +1,339 @@
+mod mjpeg;
+mod vcam;
+
+use clap::Parser;
+use mjpeg::MjpegReader;
+use serde::Deserialize;
+use std::io::{self, Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use vcam::{BackendChoice, VirtualCamOutput};
+use zune_jpeg::zune_core::colorspace::ColorSpace;
+use zune_jpeg::zune_core::options::DecoderOptions;
+use zune_jpeg::JpegDecoder;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "opendroidcam-client",
+    version,
+    about = "OpenDroidCam Windows Virtual Webcam Client"
+)]
+struct Args {
+    /// Phone Wi-Fi IP address (omit if using --usb or interactive prompt)
+    #[arg(long)]
+    ip: Option<String>,
+
+    /// OpenDroidCam HTTP port
+    #[arg(long, default_value_t = 4747)]
+    port: u16,
+
+    /// Connect over USB via `adb forward tcp:<port> tcp:<port>`
+    #[arg(long)]
+    usb: bool,
+
+    /// Virtual camera backend (auto, obs, mf)
+    #[arg(long, value_enum, default_value_t = BackendChoice::Auto)]
+    backend: BackendChoice,
+
+    /// Use H.264 stream via `ffmpeg` on PATH for ultra-low latency
+    #[arg(long)]
+    h264: bool,
+
+    /// Override camera resolution before streaming (480p, 720p, 1080p, 4K)
+    #[arg(long)]
+    resolution: Option<String>,
+
+    /// Virtual camera output FPS
+    #[arg(long, default_value_t = 30.0)]
+    fps: f64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PhoneStatus {
+    resolution: String,
+    #[serde(default)]
+    actual_width: u32,
+    #[serde(default)]
+    actual_height: u32,
+    #[serde(default)]
+    target_fps: u32,
+    #[serde(default)]
+    battery: u32,
+}
+
+fn build_base_url(host: &str, port: u16) -> String {
+    format!("http://{host}:{port}")
+}
+
+fn setup_adb_forward(port: u16) -> Result<(), String> {
+    let spec = format!("tcp:{port}");
+    let out = Command::new("adb")
+        .args(["forward", &spec, &spec])
+        .output()
+        .map_err(|e| format!("Failed to run adb: {e}"))?;
+
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("adb forward failed: {}", err.trim()));
+    }
+    Ok(())
+}
+
+fn detect_usb_device() -> bool {
+    Command::new("adb")
+        .arg("devices")
+        .output()
+        .map(|out| {
+            let text = String::from_utf8_lossy(&out.stdout);
+            text.lines()
+                .skip(1)
+                .any(|line| line.trim().ends_with("device"))
+        })
+        .unwrap_or(false)
+}
+
+fn resolve_host(args: &Args) -> Result<String, String> {
+    if args.usb {
+        setup_adb_forward(args.port)?;
+        println!("USB ADB forward active on 127.0.0.1:{}", args.port);
+        return Ok("127.0.0.1".to_string());
+    }
+    if let Some(ip) = &args.ip {
+        return Ok(ip.trim().to_string());
+    }
+    if detect_usb_device() {
+        println!("Detected Android device over USB. Setting up ADB port forward...");
+        setup_adb_forward(args.port)?;
+        return Ok("127.0.0.1".to_string());
+    }
+
+    print!("Enter phone IP address (e.g. 192.168.1.50) or 'usb': ");
+    io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut input = String::new();
+    io::stdin().read_line(&mut input).map_err(|e| e.to_string())?;
+    let trimmed = input.trim();
+    if trimmed.eq_ignore_ascii_case("usb") {
+        setup_adb_forward(args.port)?;
+        return Ok("127.0.0.1".to_string());
+    }
+    if trimmed.is_empty() {
+        return Err("No IP address provided".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn decode_jpeg_rgb(jpeg: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut decoder = JpegDecoder::new_with_options(jpeg, options);
+    let pixels = decoder.decode().map_err(|e| format!("JPEG decode error: {e:?}"))?;
+    let info = decoder
+        .info()
+        .ok_or_else(|| "Missing JPEG dimensions".to_string())?;
+    Ok((info.width as u32, info.height as u32, pixels))
+}
+
+fn ensure_vcam(
+    vcam: &mut Option<VirtualCamOutput>,
+    width: u32,
+    height: u32,
+    fps: f64,
+    backend: BackendChoice,
+) -> Result<(), String> {
+    let needs_reopen = match vcam {
+        Some(cam) => cam.width != width || cam.height != height,
+        None => true,
+    };
+    if needs_reopen {
+        *vcam = None;
+        let created = VirtualCamOutput::open(width, height, fps, backend)
+            .map_err(|e| format!("Failed to open virtual camera ({width}x{height}): {e}"))?;
+        println!("Virtual webcam active: {width}x{height} @ {fps} FPS ({backend:?})");
+        *vcam = Some(created);
+    }
+    Ok(())
+}
+
+fn stream_mjpeg(
+    base_url: &str,
+    fps: f64,
+    backend: BackendChoice,
+    running: &AtomicBool,
+    vcam: &mut Option<VirtualCamOutput>,
+) -> Result<(), String> {
+    let url = format!("{base_url}/video");
+    let resp = ureq::get(&url)
+        .timeout(Duration::from_secs(10))
+        .call()
+        .map_err(|e| format!("HTTP connect error: {e}"))?;
+
+    let mut reader = MjpegReader::new(resp.into_reader());
+    let mut frame_count: u64 = 0;
+    let mut last_log = Instant::now();
+
+    while running.load(Ordering::Relaxed) {
+        let Some(jpeg) = reader.next_frame().map_err(|e| format!("Stream read error: {e}"))? else {
+            return Err("Stream ended by phone".to_string());
+        };
+
+        let (w, h, rgb) = match decode_jpeg_rgb(&jpeg) {
+            Ok(decoded) => decoded,
+            Err(_) => continue,
+        };
+
+        ensure_vcam(vcam, w, h, fps, backend)?;
+        if let Some(cam) = vcam.as_mut() {
+            cam.send_rgb(&rgb)
+                .map_err(|e| format!("VirtualCam send error: {e}"))?;
+        }
+
+        frame_count += 1;
+        if last_log.elapsed() >= Duration::from_secs(5) {
+            let actual_fps = frame_count as f64 / last_log.elapsed().as_secs_f64();
+            println!("Streaming MJPEG {w}x{h} ({actual_fps:.1} FPS)");
+            frame_count = 0;
+            last_log = Instant::now();
+        }
+    }
+    Ok(())
+}
+
+fn stream_h264_ffmpeg(
+    base_url: &str,
+    width: u32,
+    height: u32,
+    fps: f64,
+    backend: BackendChoice,
+    running: &AtomicBool,
+    vcam: &mut Option<VirtualCamOutput>,
+) -> Result<(), String> {
+    let url = format!("{base_url}/h264");
+    let mut child = Command::new("ffmpeg")
+        .args([
+            "-fflags",
+            "nobuffer",
+            "-flags",
+            "low_delay",
+            "-f",
+            "h264",
+            "-i",
+            &url,
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn ffmpeg (is ffmpeg in PATH?): {e}"))?;
+
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Missing ffmpeg stdout".to_string())?;
+
+    ensure_vcam(vcam, width, height, fps, backend)?;
+    let frame_len = (width as usize) * (height as usize) * 3;
+    let mut buf = vec![0u8; frame_len];
+    let mut frame_count: u64 = 0;
+    let mut last_log = Instant::now();
+
+    while running.load(Ordering::Relaxed) {
+        if let Err(e) = stdout.read_exact(&mut buf) {
+            let _ = child.kill();
+            return Err(format!("ffmpeg stream ended: {e}"));
+        }
+        if let Some(cam) = vcam.as_mut() {
+            cam.send_rgb(&buf)
+                .map_err(|e| format!("VirtualCam send error: {e}"))?;
+        }
+        frame_count += 1;
+        if last_log.elapsed() >= Duration::from_secs(5) {
+            let actual_fps = frame_count as f64 / last_log.elapsed().as_secs_f64();
+            println!("Streaming H.264 {width}x{height} ({actual_fps:.1} FPS)");
+            frame_count = 0;
+            last_log = Instant::now();
+        }
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
+    Ok(())
+}
+
+fn main() {
+    let args = Args::parse();
+    let host = match resolve_host(&args) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let base_url = build_base_url(&host, args.port);
+    let running = Arc::new(AtomicBool::new(true));
+    let r = running.clone();
+    let _ = ctrlc::set_handler(move || {
+        r.store(false, Ordering::SeqCst);
+    });
+
+    if let Some(res) = &args.resolution {
+        let ctl_url = format!("{base_url}/v1/ctl?cmd=resolution&value={res}");
+        let _ = ureq::get(&ctl_url).timeout(Duration::from_secs(3)).call();
+    }
+
+    println!("Connecting to OpenDroidCam at {base_url} (Ctrl+C to stop)...");
+    let mut vcam: Option<VirtualCamOutput> = None;
+
+    while running.load(Ordering::Relaxed) {
+        let status: Option<PhoneStatus> = ureq::get(&format!("{base_url}/v1/status"))
+            .timeout(Duration::from_secs(3))
+            .call()
+            .ok()
+            .and_then(|resp| resp.into_json().ok());
+
+        if let Some(ref st) = status {
+            println!(
+                "Phone status: {} ({}x{} @ {} FPS target, battery {}%)",
+                st.resolution, st.actual_width, st.actual_height, st.target_fps, st.battery
+            );
+        }
+
+        let result = if args.h264 {
+            let (w, h) = status
+                .as_ref()
+                .filter(|s| s.actual_width > 0 && s.actual_height > 0)
+                .map(|s| (s.actual_width, s.actual_height))
+                .unwrap_or((1280, 720));
+            stream_h264_ffmpeg(&base_url, w, h, args.fps, args.backend, &running, &mut vcam)
+        } else {
+            stream_mjpeg(&base_url, args.fps, args.backend, &running, &mut vcam)
+        };
+
+        if let Err(err) = result {
+            if !running.load(Ordering::Relaxed) {
+                break;
+            }
+            eprintln!("{err}. Reconnecting in 2s...");
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    println!("OpenDroidCam client stopped.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_base_url;
+
+    #[test]
+    fn builds_expected_base_url() {
+        assert_eq!(build_base_url("192.168.1.50", 4747), "http://192.168.1.50:4747");
+        assert_eq!(build_base_url("127.0.0.1", 5000), "http://127.0.0.1:5000");
+    }
+}

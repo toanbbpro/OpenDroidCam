@@ -1,0 +1,19 @@
+[package]
+name = "opendroidcam-client"
+version = "0.1.0"
+edition = "2021"
+description = "Windows virtual webcam client for OpenDroidCam"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+ctrlc = "3.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = { version = "2.12", features = ["json"] }
+virtualcam = "1.0.0"
+zune-jpeg = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
