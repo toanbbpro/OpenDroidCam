@@ -1,5 +1,6 @@
 package com.opendroidcam.app
 
+import com.opendroidcam.app.model.BackgroundMode
 import com.opendroidcam.app.model.PersistedSettings
 import com.opendroidcam.app.model.StreamOrientation
 import com.opendroidcam.app.model.VideoResolution
@@ -28,6 +29,7 @@ class PersistedSettingsTest {
             focusDistance = 0.75f,
             stabilization = true,
             orientation = StreamOrientation.PORTRAIT,
+            backgroundMode = BackgroundMode.OFFICE,
             h264BitrateMbps = 16
         )
 
@@ -49,6 +51,7 @@ class PersistedSettingsTest {
             "whiteBalance" to "neon",
             "focusDistance" to "2.5",
             "orientation" to "upside_down",
+            "backgroundMode" to "invalid_bg",
             "h264BitrateMbps" to "100"
         )
 
@@ -64,6 +67,7 @@ class PersistedSettingsTest {
         assertEquals(WhiteBalance.AUTO, parsed.whiteBalance)
         assertEquals(1.0f, parsed.focusDistance, 0.001f)
         assertEquals(StreamOrientation.LANDSCAPE, parsed.orientation)
+        assertEquals(BackgroundMode.OFF, parsed.backgroundMode)
         assertEquals(50, parsed.h264BitrateMbps)
     }
 }

@@ -148,6 +148,124 @@ class H264Encoder(
         }
     }
 
+    fun encodeNv21(nv21: ByteArray, width: Int, height: Int, timestampNs: Long) {
+        val evenW = width and 1.inv()
+        val evenH = height and 1.inv()
+        if (evenW <= 0 || evenH <= 0) return
+
+        synchronized(lock) {
+            if (codec == null || configuredWidth != evenW || configuredHeight != evenH) {
+                if (failedForDims == (evenW to evenH)) return
+                configure(evenW, evenH, configuredFps, bitrateBps)
+            }
+            val encoder = codec ?: return
+
+            try {
+                val inputIdx = encoder.dequeueInputBuffer(0)
+                if (inputIdx < 0) return
+
+                val inputImage = try {
+                    encoder.getInputImage(inputIdx)
+                } catch (_: Exception) {
+                    null
+                }
+
+                if (inputImage != null) {
+                    copyNv21ToInputImage(nv21, width, evenW, evenH, inputImage)
+                } else {
+                    val inputBuf = encoder.getInputBuffer(inputIdx) ?: return
+                    copyNv21ToI420Buffer(nv21, width, evenW, evenH, inputBuf)
+                }
+
+                val ptsUs = (timestampNs / 1000L).let {
+                    if (it > 0L) it else System.nanoTime() / 1000L
+                }
+                encoder.queueInputBuffer(inputIdx, 0, evenW * evenH * 3 / 2, ptsUs, 0)
+                drainOutput(encoder)
+            } catch (e: Exception) {
+                Log.w(TAG, "H.264 encodeNv21 error", e)
+            }
+        }
+    }
+
+    private fun copyNv21ToInputImage(
+        nv21: ByteArray,
+        srcStride: Int,
+        width: Int,
+        height: Int,
+        dst: Image
+    ) {
+        val planes = dst.planes
+        val yBuf = planes[0].buffer.duplicate()
+        val yRowStride = planes[0].rowStride
+        val yPixelStride = planes[0].pixelStride
+        if (yPixelStride == 1) {
+            for (row in 0 until height) {
+                yBuf.position(row * yRowStride)
+                yBuf.put(nv21, row * srcStride, width)
+            }
+        } else {
+            for (row in 0 until height) {
+                val srcRow = row * srcStride
+                val dstRow = row * yRowStride
+                for (col in 0 until width) {
+                    yBuf.put(dstRow + col * yPixelStride, nv21[srcRow + col])
+                }
+            }
+        }
+
+        val chromaW = width / 2
+        val chromaH = height / 2
+        val uvOffset = srcStride * height
+        val uBuf = planes[1].buffer.duplicate()
+        val vBuf = planes[2].buffer.duplicate()
+        val uRowStride = planes[1].rowStride
+        val vRowStride = planes[2].rowStride
+        val uPixelStride = planes[1].pixelStride
+        val vPixelStride = planes[2].pixelStride
+
+        for (row in 0 until chromaH) {
+            val srcUvRow = uvOffset + row * srcStride
+            val uDstRow = row * uRowStride
+            val vDstRow = row * vRowStride
+            for (col in 0 until chromaW) {
+                val vuIdx = srcUvRow + col * 2
+                vBuf.put(vDstRow + col * vPixelStride, nv21[vuIdx])
+                uBuf.put(uDstRow + col * uPixelStride, nv21[vuIdx + 1])
+            }
+        }
+    }
+
+    private fun copyNv21ToI420Buffer(
+        nv21: ByteArray,
+        srcStride: Int,
+        width: Int,
+        height: Int,
+        dst: ByteBuffer
+    ) {
+        dst.clear()
+        for (row in 0 until height) {
+            dst.put(nv21, row * srcStride, width)
+        }
+        val chromaW = width / 2
+        val chromaH = height / 2
+        val uvOffset = srcStride * height
+        // U plane
+        for (row in 0 until chromaH) {
+            val srcUvRow = uvOffset + row * srcStride
+            for (col in 0 until chromaW) {
+                dst.put(nv21[srcUvRow + col * 2 + 1])
+            }
+        }
+        // V plane
+        for (row in 0 until chromaH) {
+            val srcUvRow = uvOffset + row * srcStride
+            for (col in 0 until chromaW) {
+                dst.put(nv21[srcUvRow + col * 2])
+            }
+        }
+    }
+
     private fun drainOutput(encoder: MediaCodec) {
         val info = MediaCodec.BufferInfo()
         while (true) {

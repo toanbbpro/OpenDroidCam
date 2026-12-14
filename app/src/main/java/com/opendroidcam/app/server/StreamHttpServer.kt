@@ -17,8 +17,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -29,6 +30,7 @@ interface ServerControlCallback {
     fun onControlCommand(cmd: String, params: Map<String, String>)
     fun onSetResolution(resolution: VideoResolution)
     fun onH264ClientCountChanged(count: Int)
+    fun onUploadBackgroundImage(bytes: ByteArray): Boolean
     fun getState(): StreamState
     fun dashboardHtml(): String
     fun h264Frames(): SharedFlow<EncodedFrame>?
@@ -106,15 +108,24 @@ class StreamHttpServer(
     private suspend fun handleClient(socket: Socket, scope: CoroutineScope) {
         socket.use { client ->
             client.tcpNoDelay = true
-            val reader = BufferedReader(InputStreamReader(client.getInputStream()))
-            val requestLine = reader.readLine() ?: return
+            val input = BufferedInputStream(client.getInputStream(), 16 * 1024)
+            val requestLine = readAsciiLine(input) ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
 
+            val method = parts[0].uppercase()
             val fullTarget = parts[1]
+            var contentLength = 0
             while (true) {
-                val line = reader.readLine() ?: break
+                val line = readAsciiLine(input) ?: break
                 if (line.isEmpty()) break
+                val colonIdx = line.indexOf(':')
+                if (colonIdx > 0) {
+                    val name = line.substring(0, colonIdx).trim()
+                    if (name.equals("Content-Length", ignoreCase = true)) {
+                        contentLength = line.substring(colonIdx + 1).trim().toIntOrNull() ?: 0
+                    }
+                }
             }
 
             val path = fullTarget.substringBefore("?")
@@ -135,9 +146,46 @@ class StreamHttpServer(
                 "/audio.wav" -> serveAudioStream(out)
                 "/v1/status" -> serveJsonStatus(out)
                 "/v1/ctl" -> handleControlCommand(out, query)
+                "/v1/bg_image" -> {
+                    if (method != "POST" || contentLength <= 0 || contentLength > 10 * 1024 * 1024) {
+                        sendTextResponse(out, 400, "text/plain", "Invalid image upload")
+                    } else {
+                        val bytes = readExactBytes(input, contentLength)
+                        if (bytes != null && controlCallback.onUploadBackgroundImage(bytes)) {
+                            serveJsonStatus(out)
+                        } else {
+                            sendTextResponse(out, 400, "text/plain", "Failed to decode uploaded image")
+                        }
+                    }
+                }
                 else -> sendTextResponse(out, 404, "text/plain", "404 Not Found")
             }
         }
+    }
+
+    private fun readAsciiLine(input: InputStream): String? {
+        val buf = ByteArrayOutputStream(128)
+        var b = input.read()
+        if (b == -1) return null
+        while (b != -1) {
+            if (b == '\n'.code) break
+            if (b != '\r'.code) {
+                buf.write(b)
+            }
+            b = input.read()
+        }
+        return buf.toString(Charsets.US_ASCII.name())
+    }
+
+    private fun readExactBytes(input: InputStream, len: Int): ByteArray? {
+        val out = ByteArray(len)
+        var offset = 0
+        while (offset < len) {
+            val read = input.read(out, offset, len - offset)
+            if (read <= 0) return null
+            offset += read
+        }
+        return out
     }
 
     private fun handleResolutionQuery(query: String) {
@@ -331,6 +379,8 @@ class StreamHttpServer(
             put("stabilization", s.stabilization)
             put("supportsStabilization", s.supportsStabilization)
             put("orientation", s.orientation.label)
+            put("bgMode", s.backgroundMode.key)
+            put("hasCustomBg", s.hasCustomBackground)
             put("bitrate", s.h264BitrateMbps)
             put("blackout", s.blackoutMode)
             put("videoClients", s.activeVideoClients)
@@ -354,7 +404,11 @@ class StreamHttpServer(
 
     private fun sendTextResponse(out: OutputStream, code: Int, contentType: String, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
-        val statusText = if (code == 200) "OK" else "Not Found"
+        val statusText = when (code) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            else -> "Not Found"
+        }
         val header = buildString {
             append("HTTP/1.1 $code $statusText\r\n")
             append("Content-Type: $contentType\r\n")

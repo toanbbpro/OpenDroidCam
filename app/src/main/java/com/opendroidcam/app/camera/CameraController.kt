@@ -1,9 +1,11 @@
 package com.opendroidcam.app.camera
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.net.Uri
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
@@ -30,6 +32,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.opendroidcam.app.encoder.H264Encoder
+import com.opendroidcam.app.model.BackgroundMode
 import com.opendroidcam.app.model.CameraLensInfo
 import com.opendroidcam.app.model.StreamOrientation
 import com.opendroidcam.app.model.StreamState
@@ -88,12 +91,18 @@ class CameraController(private val context: Context) {
     @Volatile
     var h264Encoder: H264Encoder? = null
 
+    @Volatile
+    var backgroundMode: BackgroundMode = BackgroundMode.OFF
+
+    private val backgroundProcessor = BackgroundProcessor(context)
+
     private val lastFrameTimestampNs = AtomicLong(0L)
     private val lastJpegTimestampMs = AtomicLong(0L)
     private val fpsCounter = AtomicInteger(0)
     private val fpsWindowStartMs = AtomicLong(System.currentTimeMillis())
 
     private var nv21Buffer: ByteArray = ByteArray(0)
+    private var compositedNv21Buffer: ByteArray = ByteArray(0)
     private val jpegOutStream = ByteArrayOutputStream(128 * 1024)
 
     private val _actualFps = MutableStateFlow(0)
@@ -104,6 +113,9 @@ class CameraController(private val context: Context) {
 
     private val _latestJpegFrame = MutableStateFlow<ByteArray?>(null)
     val latestJpegFrame: StateFlow<ByteArray?> = _latestJpegFrame.asStateFlow()
+
+    private val _processedPreview = MutableStateFlow<Bitmap?>(null)
+    val processedPreview: StateFlow<Bitmap?> = _processedPreview.asStateFlow()
 
     private var onCameraMetadataChanged: ((CameraCapabilities) -> Unit)? = null
 
@@ -350,15 +362,58 @@ class CameraController(private val context: Context) {
                 _actualDimensions.value = w to h
             }
 
-            h264Encoder?.encode(imageProxy)
-
+            val bgMode = backgroundMode
             val nowMs = System.currentTimeMillis()
             val needJpeg = mjpegClients > 0 || (nowMs - lastJpegTimestampMs.get() >= 1000L)
-            if (needJpeg) {
-                val jpeg = yuvToJpeg(imageProxy, jpegQuality)
-                if (jpeg != null) {
-                    _latestJpegFrame.value = jpeg
-                    lastJpegTimestampMs.set(nowMs)
+
+            if (bgMode == BackgroundMode.OFF) {
+                if (_processedPreview.value != null) {
+                    _processedPreview.value = null
+                }
+                h264Encoder?.encode(imageProxy)
+                if (needJpeg) {
+                    val jpeg = yuvToJpeg(imageProxy, jpegQuality)
+                    if (jpeg != null) {
+                        _latestJpegFrame.value = jpeg
+                        lastJpegTimestampMs.set(nowMs)
+                    }
+                }
+            } else {
+                val nv21 = yuv420888ToNv21(imageProxy)
+                val processed = backgroundProcessor.process(nv21, w, h, bgMode)
+                if (processed != null) {
+                    val previewCopy = processed.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    _processedPreview.value = previewCopy
+
+                    val enc = h264Encoder
+                    if (enc != null) {
+                        val needed = w * h * 3 / 2
+                        if (compositedNv21Buffer.size != needed) {
+                            compositedNv21Buffer = ByteArray(needed)
+                        }
+                        BackgroundCompositor.argbToNv21(processed.pixels, w, h, compositedNv21Buffer)
+                        enc.encodeNv21(compositedNv21Buffer, w, h, imageProxy.imageInfo.timestamp)
+                    }
+
+                    if (needJpeg) {
+                        jpegOutStream.reset()
+                        processed.bitmap.compress(
+                            Bitmap.CompressFormat.JPEG,
+                            jpegQuality.coerceIn(20, 100),
+                            jpegOutStream
+                        )
+                        _latestJpegFrame.value = jpegOutStream.toByteArray()
+                        lastJpegTimestampMs.set(nowMs)
+                    }
+                } else {
+                    h264Encoder?.encode(imageProxy)
+                    if (needJpeg) {
+                        val jpeg = yuvToJpeg(imageProxy, jpegQuality)
+                        if (jpeg != null) {
+                            _latestJpegFrame.value = jpeg
+                            lastJpegTimestampMs.set(nowMs)
+                        }
+                    }
                 }
             }
             updateFps()
@@ -481,6 +536,12 @@ class CameraController(private val context: Context) {
         currentLifecycleOwner?.let { bindUseCases(it) }
     }
 
+    fun hasCustomBackground(): Boolean = backgroundProcessor.hasCustomBackground()
+
+    fun saveCustomBackground(bytes: ByteArray): Boolean = backgroundProcessor.saveCustomBackground(bytes)
+
+    fun saveCustomBackgroundFromUri(uri: Uri): Boolean = backgroundProcessor.saveCustomBackgroundFromUri(uri)
+
     fun stopCamera() {
         cameraProvider?.unbindAll()
         activeCamera = null
@@ -488,6 +549,7 @@ class CameraController(private val context: Context) {
 
     fun shutdown() {
         stopCamera()
+        backgroundProcessor.close()
         cameraExecutor.shutdown()
     }
 }

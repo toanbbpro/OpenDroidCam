@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.widget.Toast
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -61,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +72,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +81,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.opendroidcam.app.model.BackgroundMode
 import com.opendroidcam.app.model.StreamOrientation
 import com.opendroidcam.app.model.StreamState
 import com.opendroidcam.app.model.VideoResolution
@@ -90,6 +95,7 @@ fun OpenDroidCamScreen(
     state: StreamState,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
+    onPickBackgroundImage: () -> Unit,
     service: StreamingService?
 ) {
     val context = LocalContext.current
@@ -112,6 +118,17 @@ fun OpenDroidCamScreen(
                 service = service,
                 modifier = Modifier.fillMaxSize()
             )
+            if (state.backgroundMode != BackgroundMode.OFF) {
+                val processedBmp by service.processedPreview.collectAsState()
+                processedBmp?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Virtual Background Preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
         }
 
         TopStatusBar(
@@ -161,6 +178,8 @@ fun OpenDroidCamScreen(
                 CameraTuningPanel(
                     state = state,
                     onResolutionSelected = { service?.onSetResolution(it) },
+                    onBackgroundSelected = { service?.setBackgroundMode(it) },
+                    onPickBackgroundImage = onPickBackgroundImage,
                     onWhiteBalanceSelected = { service?.setWhiteBalance(it) },
                     onManualFocusToggle = { service?.setManualFocus(it) },
                     onFocusDistanceChange = { service?.setFocusDistance(it) },
@@ -169,6 +188,12 @@ fun OpenDroidCamScreen(
                     onStabilizationToggle = { service?.setStabilization(!state.stabilization) },
                     onZoomChange = { service?.setZoom(it) },
                     onExposureChange = { service?.setExposure(it) }
+                )
+            }
+
+            if (!showTuning) {
+                FloatingAdBanner(
+                    modifier = Modifier.padding(bottom = 2.dp)
                 )
             }
 
@@ -490,6 +515,8 @@ private fun QuickControlsRow(
 private fun CameraTuningPanel(
     state: StreamState,
     onResolutionSelected: (VideoResolution) -> Unit,
+    onBackgroundSelected: (BackgroundMode) -> Unit,
+    onPickBackgroundImage: () -> Unit,
     onWhiteBalanceSelected: (WhiteBalance) -> Unit,
     onManualFocusToggle: (Boolean) -> Unit,
     onFocusDistanceChange: (Float) -> Unit,
@@ -504,7 +531,7 @@ private fun CameraTuningPanel(
         color = Color(0xFF111827).copy(alpha = 0.94f),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 320.dp)
+            .heightIn(max = 340.dp)
     ) {
         Column(
             modifier = Modifier
@@ -523,6 +550,35 @@ private fun CameraTuningPanel(
                         selected = state.resolution == res,
                         onClick = { onResolutionSelected(res) },
                         label = { Text(res.label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Virtual Background", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                OutlinedButton(
+                    onClick = onPickBackgroundImage,
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Text("Pick BG Photo", fontSize = 11.sp)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BackgroundMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = state.backgroundMode == mode,
+                        onClick = { onBackgroundSelected(mode) },
+                        label = { Text(mode.label, fontSize = 12.sp) }
                     )
                 }
             }

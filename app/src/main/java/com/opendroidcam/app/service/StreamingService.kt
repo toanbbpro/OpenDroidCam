@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
@@ -27,6 +29,7 @@ import com.opendroidcam.app.audio.AudioCaptureEngine
 import com.opendroidcam.app.camera.CameraController
 import com.opendroidcam.app.encoder.EncodedFrame
 import com.opendroidcam.app.encoder.H264Encoder
+import com.opendroidcam.app.model.BackgroundMode
 import com.opendroidcam.app.model.StreamOrientation
 import com.opendroidcam.app.model.StreamState
 import com.opendroidcam.app.model.VideoResolution
@@ -77,6 +80,9 @@ class StreamingService : LifecycleService(), ServerControlCallback {
 
     private val _state = MutableStateFlow(StreamState())
     val state: StateFlow<StreamState> = _state.asStateFlow()
+
+    val processedPreview: StateFlow<Bitmap?>
+        get() = cameraController.processedPreview
 
     private val cachedDashboardHtml: String by lazy {
         try {
@@ -132,12 +138,14 @@ class StreamingService : LifecycleService(), ServerControlCallback {
         )
 
         val lenses = cameraController.discoverLenses()
+        val hasCustomBg = cameraController.hasCustomBackground()
         val saved = settingsStore.loadCurrent()
         val initialState = StreamState(
             availableCameras = lenses,
             selectedCameraId = lenses.firstOrNull()?.cameraId ?: "0",
             ipAddress = NetworkUtils.getLocalIpAddress(),
             batteryPercent = NetworkUtils.getBatteryPercent(this),
+            hasCustomBackground = hasCustomBg,
             presetSlots = settingsStore.presetFlags()
         ).let { base ->
             if (saved != null) {
@@ -147,7 +155,12 @@ class StreamingService : LifecycleService(), ServerControlCallback {
                 } else {
                     lenses.firstOrNull()?.cameraId ?: "0"
                 }
-                restored.copy(selectedCameraId = validCam)
+                val validBg = if (restored.backgroundMode == BackgroundMode.CUSTOM && !hasCustomBg) {
+                    BackgroundMode.OFF
+                } else {
+                    restored.backgroundMode
+                }
+                restored.copy(selectedCameraId = validCam, backgroundMode = validBg)
             } else {
                 base
             }
@@ -156,6 +169,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
         _state.value = initialState
         cameraController.targetFps = initialState.targetFps
         cameraController.jpegQuality = initialState.jpegQuality
+        cameraController.backgroundMode = initialState.backgroundMode
 
         lifecycleScope.launch {
             cameraController.actualFps.collect { fps ->
@@ -311,6 +325,9 @@ class StreamingService : LifecycleService(), ServerControlCallback {
                 "orientation" -> params["value"]?.let { label ->
                     StreamOrientation.fromLabel(label)?.let { setOrientation(it) }
                 }
+                "bg" -> params["value"]?.let { key ->
+                    BackgroundMode.fromKey(key)?.let { setBackgroundMode(it) }
+                }
                 "blackout" -> setBlackoutMode(HttpQuery.parseToggle(params["value"], _state.value.blackoutMode))
                 "preset_save" -> params["value"]?.toIntOrNull()?.let { savePreset(it) }
                 "preset_load" -> params["value"]?.toIntOrNull()?.let { loadPreset(it) }
@@ -383,6 +400,51 @@ class StreamingService : LifecycleService(), ServerControlCallback {
     }
 
     override fun dashboardHtml(): String = cachedDashboardHtml
+
+    override fun onUploadBackgroundImage(bytes: ByteArray): Boolean {
+        val ok = cameraController.saveCustomBackground(bytes)
+        if (ok) {
+            runOnMainSync {
+                cameraController.backgroundMode = BackgroundMode.CUSTOM
+                _state.update {
+                    it.copy(
+                        hasCustomBackground = true,
+                        backgroundMode = BackgroundMode.CUSTOM
+                    )
+                }
+            }
+        }
+        return ok
+    }
+
+    fun setBackgroundMode(mode: BackgroundMode) {
+        val effective = if (mode == BackgroundMode.CUSTOM && !cameraController.hasCustomBackground()) {
+            BackgroundMode.STUDIO
+        } else {
+            mode
+        }
+        cameraController.backgroundMode = effective
+        _state.update {
+            it.copy(
+                backgroundMode = effective,
+                hasCustomBackground = cameraController.hasCustomBackground()
+            )
+        }
+    }
+
+    fun setCustomBackgroundFromUri(uri: Uri): Boolean {
+        val ok = cameraController.saveCustomBackgroundFromUri(uri)
+        if (ok) {
+            cameraController.backgroundMode = BackgroundMode.CUSTOM
+            _state.update {
+                it.copy(
+                    hasCustomBackground = true,
+                    backgroundMode = BackgroundMode.CUSTOM
+                )
+            }
+        }
+        return ok
+    }
 
     fun switchCamera(cameraId: String? = null) {
         val cameras = _state.value.availableCameras
@@ -529,6 +591,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
         _state.value = next
         cameraController.targetFps = next.targetFps
         cameraController.jpegQuality = next.jpegQuality
+        cameraController.backgroundMode = next.backgroundMode
 
         if (old.selectedCameraId != next.selectedCameraId ||
             old.resolution != next.resolution ||
@@ -560,11 +623,13 @@ class StreamingService : LifecycleService(), ServerControlCallback {
             activeH264Clients = old.activeH264Clients,
             activeAudioClients = old.activeAudioClients,
             batteryPercent = old.batteryPercent,
+            hasCustomBackground = cameraController.hasCustomBackground(),
             presetSlots = settingsStore.presetFlags()
         )
         _state.value = resetState
         cameraController.targetFps = resetState.targetFps
         cameraController.jpegQuality = resetState.jpegQuality
+        cameraController.backgroundMode = resetState.backgroundMode
         cameraController.rebind(resetState.selectedCameraId, resetState.resolution, resetState.orientation)
         recreateH264EncoderIfActive()
     }

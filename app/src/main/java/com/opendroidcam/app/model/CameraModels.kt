@@ -46,6 +46,28 @@ enum class StreamOrientation(val label: String) {
     }
 }
 
+enum class BackgroundMode(
+    val label: String,
+    val key: String
+) {
+    OFF("Off", "off"),
+    BLUR("Blur", "blur"),
+    GREEN_SCREEN("Green", "green"),
+    OFFICE("Office", "office"),
+    STUDIO("Studio", "studio"),
+    SUNSET("Sunset", "sunset"),
+    CUSTOM("Custom", "custom");
+
+    companion object {
+        fun fromKey(s: String): BackgroundMode? =
+            entries.firstOrNull {
+                it.key.equals(s.trim(), ignoreCase = true) ||
+                    it.label.equals(s.trim(), ignoreCase = true) ||
+                    it.name.equals(s.trim(), ignoreCase = true)
+            }
+    }
+}
+
 data class CameraLensInfo(
     val cameraId: String,
     val isFront: Boolean,
@@ -81,6 +103,8 @@ data class StreamState(
     val stabilization: Boolean = false,
     val supportsStabilization: Boolean = false,
     val orientation: StreamOrientation = StreamOrientation.LANDSCAPE,
+    val backgroundMode: BackgroundMode = BackgroundMode.OFF,
+    val hasCustomBackground: Boolean = false,
     val h264BitrateMbps: Int = 8,
     val activeVideoClients: Int = 0,
     val activeH264Clients: Int = 0,

@@ -17,6 +17,7 @@ data class PersistedSettings(
     val focusDistance: Float = 0f,
     val stabilization: Boolean = false,
     val orientation: StreamOrientation = StreamOrientation.LANDSCAPE,
+    val backgroundMode: BackgroundMode = BackgroundMode.OFF,
     val h264BitrateMbps: Int = 8
 ) {
     fun toMap(): Map<String, String> = mapOf(
@@ -36,6 +37,7 @@ data class PersistedSettings(
         "focusDistance" to focusDistance.toString(),
         "stabilization" to stabilization.toString(),
         "orientation" to orientation.label,
+        "backgroundMode" to backgroundMode.key,
         "h264BitrateMbps" to h264BitrateMbps.toString()
     )
 
@@ -59,6 +61,7 @@ data class PersistedSettings(
                 focusDistance = (m["focusDistance"]?.toFloatOrNull() ?: defaults.focusDistance).coerceIn(0f, 1f),
                 stabilization = m["stabilization"]?.toBooleanStrictOrNull() ?: defaults.stabilization,
                 orientation = m["orientation"]?.let { StreamOrientation.fromLabel(it) } ?: defaults.orientation,
+                backgroundMode = m["backgroundMode"]?.let { BackgroundMode.fromKey(it) } ?: defaults.backgroundMode,
                 h264BitrateMbps = (m["h264BitrateMbps"]?.toIntOrNull() ?: defaults.h264BitrateMbps).coerceIn(1, 50)
             )
         }
@@ -82,6 +85,7 @@ fun StreamState.toPersisted(): PersistedSettings = PersistedSettings(
     focusDistance = focusDistance,
     stabilization = stabilization,
     orientation = orientation,
+    backgroundMode = backgroundMode,
     h264BitrateMbps = h264BitrateMbps
 )
 
@@ -102,5 +106,6 @@ fun StreamState.withPersisted(p: PersistedSettings): StreamState = copy(
     focusDistance = p.focusDistance.coerceIn(0f, 1f),
     stabilization = p.stabilization,
     orientation = p.orientation,
+    backgroundMode = p.backgroundMode,
     h264BitrateMbps = p.h264BitrateMbps
 )

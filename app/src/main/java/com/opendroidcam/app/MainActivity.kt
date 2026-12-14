@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import com.google.android.gms.ads.MobileAds
 import com.opendroidcam.app.model.StreamState
 import com.opendroidcam.app.service.StreamingService
 import com.opendroidcam.app.ui.OpenDroidCamScreen
@@ -51,6 +53,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val bgImagePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val ok = streamingService?.setCustomBackgroundFromUri(uri) == true
+            Toast.makeText(
+                this,
+                if (ok) "Custom virtual background applied" else "Failed to load background image",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val localBinder = binder as? StreamingService.LocalBinder ?: return
@@ -71,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        runCatching { MobileAds.initialize(this) {} }
         autostartPending = intent?.getBooleanExtra("autostart", false) == true
         hasPermissions = checkAllPermissions()
 
@@ -108,6 +124,7 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     hasPermissions = hasPermissions,
                     onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                    onPickBackgroundImage = { bgImagePickerLauncher.launch("image/*") },
                     service = streamingService
                 )
             }

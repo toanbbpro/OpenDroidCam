@@ -1,10 +1,14 @@
+mod chroma;
 mod mjpeg;
 mod vcam;
 
+use chroma::{apply_chroma_key, ChromaBackground};
 use clap::Parser;
 use mjpeg::MjpegReader;
 use serde::Deserialize;
+use std::fs;
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -45,6 +49,18 @@ struct Args {
     #[arg(long)]
     resolution: Option<String>,
 
+    /// Set phone virtual background mode (off, blur, green, office, studio, sunset, custom)
+    #[arg(long)]
+    bg: Option<String>,
+
+    /// Upload a local JPG/PNG image as the phone's custom virtual background
+    #[arg(long)]
+    bg_image: Option<PathBuf>,
+
+    /// Enable phone green screen and replace background locally on PC with this JPG/PNG image
+    #[arg(long)]
+    chroma_bg: Option<PathBuf>,
+
     /// Virtual camera output FPS
     #[arg(long, default_value_t = 30.0)]
     fps: f64,
@@ -62,6 +78,8 @@ struct PhoneStatus {
     target_fps: u32,
     #[serde(default)]
     battery: u32,
+    #[serde(default)]
+    bg_mode: String,
 }
 
 fn build_base_url(host: &str, port: u16) -> String {
@@ -156,12 +174,26 @@ fn ensure_vcam(
     Ok(())
 }
 
+fn upload_bg_image(base_url: &str, path: &PathBuf) -> Result<(), String> {
+    let bytes = fs::read(path)
+        .map_err(|e| format!("Failed to read background image {}: {e}", path.display()))?;
+    let url = format!("{base_url}/v1/bg_image");
+    ureq::post(&url)
+        .timeout(Duration::from_secs(10))
+        .set("Content-Type", "application/octet-stream")
+        .send_bytes(&bytes)
+        .map_err(|e| format!("Failed to upload background image: {e}"))?;
+    println!("Uploaded custom virtual background to phone.");
+    Ok(())
+}
+
 fn stream_mjpeg(
     base_url: &str,
     fps: f64,
     backend: BackendChoice,
     running: &AtomicBool,
     vcam: &mut Option<VirtualCamOutput>,
+    chroma_bg: &mut Option<ChromaBackground>,
 ) -> Result<(), String> {
     let url = format!("{base_url}/video");
     let resp = ureq::get(&url)
@@ -178,10 +210,15 @@ fn stream_mjpeg(
             return Err("Stream ended by phone".to_string());
         };
 
-        let (w, h, rgb) = match decode_jpeg_rgb(&jpeg) {
+        let (w, h, mut rgb) = match decode_jpeg_rgb(&jpeg) {
             Ok(decoded) => decoded,
             Err(_) => continue,
         };
+
+        if let Some(bg) = chroma_bg.as_mut() {
+            let bg_rgb = bg.rgb_for_size(w, h);
+            apply_chroma_key(&mut rgb, bg_rgb);
+        }
 
         ensure_vcam(vcam, w, h, fps, backend)?;
         if let Some(cam) = vcam.as_mut() {
@@ -208,6 +245,7 @@ fn stream_h264_ffmpeg(
     backend: BackendChoice,
     running: &AtomicBool,
     vcam: &mut Option<VirtualCamOutput>,
+    chroma_bg: &mut Option<ChromaBackground>,
 ) -> Result<(), String> {
     let url = format!("{base_url}/h264");
     let mut child = Command::new("ffmpeg")
@@ -247,6 +285,10 @@ fn stream_h264_ffmpeg(
             let _ = child.kill();
             return Err(format!("ffmpeg stream ended: {e}"));
         }
+        if let Some(bg) = chroma_bg.as_mut() {
+            let bg_rgb = bg.rgb_for_size(width, height);
+            apply_chroma_key(&mut buf, bg_rgb);
+        }
         if let Some(cam) = vcam.as_mut() {
             cam.send_rgb(&buf)
                 .map_err(|e| format!("VirtualCam send error: {e}"))?;
@@ -267,6 +309,18 @@ fn stream_h264_ffmpeg(
 
 fn main() {
     let args = Args::parse();
+
+    let mut chroma_bg = match &args.chroma_bg {
+        Some(path) => match ChromaBackground::load(path) {
+            Ok(bg) => Some(bg),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        },
+        None => None,
+    };
+
     let host = match resolve_host(&args) {
         Ok(h) => h,
         Err(e) => {
@@ -287,6 +341,18 @@ fn main() {
         let _ = ureq::get(&ctl_url).timeout(Duration::from_secs(3)).call();
     }
 
+    if let Some(bg_path) = &args.bg_image {
+        if let Err(e) = upload_bg_image(&base_url, bg_path) {
+            eprintln!("Warning: {e}");
+        }
+    } else if chroma_bg.is_some() {
+        let ctl_url = format!("{base_url}/v1/ctl?cmd=bg&value=green");
+        let _ = ureq::get(&ctl_url).timeout(Duration::from_secs(3)).call();
+    } else if let Some(bg_mode) = &args.bg {
+        let ctl_url = format!("{base_url}/v1/ctl?cmd=bg&value={bg_mode}");
+        let _ = ureq::get(&ctl_url).timeout(Duration::from_secs(3)).call();
+    }
+
     println!("Connecting to OpenDroidCam at {base_url} (Ctrl+C to stop)...");
     let mut vcam: Option<VirtualCamOutput> = None;
 
@@ -299,8 +365,8 @@ fn main() {
 
         if let Some(ref st) = status {
             println!(
-                "Phone status: {} ({}x{} @ {} FPS target, battery {}%)",
-                st.resolution, st.actual_width, st.actual_height, st.target_fps, st.battery
+                "Phone status: {} ({}x{} @ {} FPS target, bg={}, battery {}%)",
+                st.resolution, st.actual_width, st.actual_height, st.target_fps, st.bg_mode, st.battery
             );
         }
 
@@ -310,9 +376,18 @@ fn main() {
                 .filter(|s| s.actual_width > 0 && s.actual_height > 0)
                 .map(|s| (s.actual_width, s.actual_height))
                 .unwrap_or((1280, 720));
-            stream_h264_ffmpeg(&base_url, w, h, args.fps, args.backend, &running, &mut vcam)
+            stream_h264_ffmpeg(
+                &base_url,
+                w,
+                h,
+                args.fps,
+                args.backend,
+                &running,
+                &mut vcam,
+                &mut chroma_bg,
+            )
         } else {
-            stream_mjpeg(&base_url, args.fps, args.backend, &running, &mut vcam)
+            stream_mjpeg(&base_url, args.fps, args.backend, &running, &mut vcam, &mut chroma_bg)
         };
 
         if let Err(err) = result {

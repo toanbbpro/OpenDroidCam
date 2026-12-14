@@ -173,6 +173,27 @@
       </div>
 
       <div class="card">
+        <h3>Virtual Background</h3>
+        <div class="row">
+          <label>Mode:
+            <select id="selBg" onchange="ctl('bg', this.value)">
+              <option value="off">Off</option>
+              <option value="blur">Blur</option>
+              <option value="green">Green Screen</option>
+              <option value="office">Office</option>
+              <option value="studio">Studio</option>
+              <option value="sunset">Sunset</option>
+              <option value="custom">Custom Photo</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <input id="bgFileInput" type="file" accept="image/*" style="max-width:210px; font-size:12px;"/>
+          <button onclick="uploadBg()">Upload BG</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h3>Save / Restore Parameters</h3>
         <div class="row">
           <span>Slot 1:</span>
@@ -230,6 +251,18 @@
       }
     }
 
+    async function uploadBg() {
+      const input = document.getElementById('bgFileInput');
+      if (!input.files || !input.files[0]) return;
+      try {
+        const res = await fetch('/v1/bg_image', { method: 'POST', body: input.files[0] });
+        if (res.ok) {
+          const data = await res.json();
+          applyStatus(data);
+        }
+      } catch (e) {}
+    }
+
     function applyStatus(d) {
       const actual = (d.actualWidth && d.actualHeight) ? `${d.actualWidth}x${d.actualHeight}` : d.resolution;
       const totalClients = (d.videoClients || 0) + (d.h264Clients || 0);
@@ -247,6 +280,7 @@
       document.getElementById('selRes').value = d.resolution;
       document.getElementById('selFps').value = String(d.targetFps);
       document.getElementById('selOrient').value = d.orientation;
+      if (d.bgMode) document.getElementById('selBg').value = d.bgMode;
       document.getElementById('selBitrate').value = String(d.bitrate);
       document.getElementById('selWb').value = d.wb;
 
