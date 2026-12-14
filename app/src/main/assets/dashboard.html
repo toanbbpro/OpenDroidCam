@@ -4,6 +4,7 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>OpenDroidCam Remote Control</title>
+  <link rel="icon" type="image/png" href="/logo.png"/>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -21,7 +22,9 @@
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
     }
     .title { display: flex; align-items: center; gap: 10px; }
+    .title img { width: 34px; height: 34px; border-radius: 50%; background: #fff; }
     .title h2 { margin: 0; font-size: 20px; }
+    .right-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .badge {
       background: #1e293b; border: 1px solid #334155; padding: 4px 12px;
       border-radius: 999px; font-size: 12px; font-weight: 600; color: #38bdf8;
@@ -69,30 +72,34 @@
   <div class="container">
     <div class="header">
       <div class="title">
+        <img src="/logo.png" alt="OpenDroidCam"/>
         <h2>OpenDroidCam</h2>
         <span class="badge live" id="liveBadge">LIVE</span>
       </div>
-      <span class="badge" id="stats">Connecting...</span>
+      <div class="right-head">
+        <span class="badge" id="stats">Connecting...</span>
+        <button id="langToggle" onclick="toggleLang()">EN | VI</button>
+      </div>
     </div>
 
     <div class="err" id="errorBanner"></div>
 
     <div class="video-wrap">
-      <img src="/video" alt="OpenDroidCam Live Stream"/>
+      <img id="videoStream" src="/video" alt="OpenDroidCam Live Stream"/>
     </div>
 
     <div class="grid">
       <div class="card">
-        <h3>Camera &amp; Stream</h3>
+        <h3 data-i18n="card_camera">Camera &amp; Stream</h3>
         <div class="row">
-          <button onclick="ctl('switch_camera')">Switch Camera</button>
-          <button id="btnTorch" onclick="ctl('torch')">Flash</button>
-          <button id="btnMic" onclick="ctl('mic')">Mic</button>
-          <button id="btnBlackout" onclick="ctl('blackout')">Blackout</button>
-          <button onclick="window.open('/shot.jpg','_blank')">Snapshot</button>
+          <button data-i18n="btn_switch" onclick="ctl('switch_camera')">Switch Camera</button>
+          <button id="btnTorch" data-i18n="btn_flash" onclick="ctl('torch')">Flash</button>
+          <button id="btnMic" data-i18n="btn_mic" onclick="ctl('mic')">Mic</button>
+          <button id="btnBlackout" data-i18n="btn_blackout" onclick="ctl('blackout')">Blackout</button>
+          <button data-i18n="btn_snap" onclick="window.open(withToken('/shot.jpg'),'_blank')">Snapshot</button>
         </div>
         <div class="row">
-          <label>Res:
+          <label><span data-i18n="lbl_res">Res:</span>
             <select id="selRes" onchange="ctl('resolution', this.value)">
               <option value="480p">480p</option>
               <option value="720p">720p</option>
@@ -100,7 +107,7 @@
               <option value="4K">4K UHD</option>
             </select>
           </label>
-          <label>FPS:
+          <label><span>FPS:</span>
             <select id="selFps" onchange="ctl('fps', this.value)">
               <option value="15">15</option>
               <option value="24">24</option>
@@ -108,13 +115,13 @@
               <option value="60">60</option>
             </select>
           </label>
-          <label>Orient:
+          <label><span data-i18n="lbl_orient">Orient:</span>
             <select id="selOrient" onchange="ctl('orientation', this.value)">
-              <option value="landscape">Landscape</option>
-              <option value="portrait">Portrait</option>
+              <option value="landscape" data-i18n="opt_land">Landscape</option>
+              <option value="portrait" data-i18n="opt_port">Portrait</option>
             </select>
           </label>
-          <label>H.264:
+          <label><span>H.264:</span>
             <select id="selBitrate" onchange="ctl('bitrate', this.value)">
               <option value="2">2 Mbps</option>
               <option value="4">4 Mbps</option>
@@ -125,7 +132,7 @@
           </label>
         </div>
         <div class="slider-row">
-          <label><span>JPEG Quality</span><span id="valQuality">80%</span></label>
+          <label><span data-i18n="lbl_quality">JPEG Quality</span><span id="valQuality">80%</span></label>
           <input id="rngQuality" type="range" min="30" max="98" step="1"
                  oninput="document.getElementById('valQuality').textContent=this.value+'%'"
                  onchange="ctl('quality', this.value)"/>
@@ -133,39 +140,39 @@
       </div>
 
       <div class="card">
-        <h3>Optics &amp; Exposure</h3>
+        <h3 data-i18n="card_optics">Optics &amp; Exposure</h3>
         <div class="row">
-          <label>White Balance:
+          <label><span data-i18n="lbl_wb">White Balance:</span>
             <select id="selWb" onchange="ctl('wb', this.value)">
-              <option value="auto">Auto</option>
-              <option value="incandescent">Incandescent</option>
-              <option value="fluorescent">Fluorescent</option>
-              <option value="daylight">Daylight</option>
-              <option value="cloudy">Cloudy</option>
-              <option value="shade">Shade</option>
+              <option value="auto" data-i18n="wb_auto">Auto</option>
+              <option value="incandescent" data-i18n="wb_inc">Incandescent</option>
+              <option value="fluorescent" data-i18n="wb_flu">Fluorescent</option>
+              <option value="daylight" data-i18n="wb_day">Daylight</option>
+              <option value="cloudy" data-i18n="wb_cld">Cloudy</option>
+              <option value="shade" data-i18n="wb_shd">Shade</option>
             </select>
           </label>
-          <button id="btnAeLock" onclick="ctl('ae_lock')">AE Lock</button>
-          <button id="btnAwbLock" onclick="ctl('awb_lock')">AWB Lock</button>
-          <button id="btnStab" onclick="ctl('stabilization')">Stabilize</button>
+          <button id="btnAeLock" data-i18n="btn_ae" onclick="ctl('ae_lock')">AE Lock</button>
+          <button id="btnAwbLock" data-i18n="btn_awb" onclick="ctl('awb_lock')">AWB Lock</button>
+          <button id="btnStab" data-i18n="btn_stab" onclick="ctl('stabilization')">Stabilize</button>
         </div>
         <div class="slider-row">
-          <label><span>Zoom</span><span id="valZoom">1.0x</span></label>
+          <label><span data-i18n="lbl_zoom">Zoom</span><span id="valZoom">1.0x</span></label>
           <input id="rngZoom" type="range" min="1" max="4" step="0.1"
                  oninput="document.getElementById('valZoom').textContent=Number(this.value).toFixed(1)+'x'"
                  onchange="ctl('zoom', this.value)"/>
         </div>
         <div class="slider-row">
-          <label><span>Exposure</span><span id="valExp">0</span></label>
+          <label><span data-i18n="lbl_exp">Exposure</span><span id="valExp">0</span></label>
           <input id="rngExp" type="range" min="-6" max="6" step="1"
                  oninput="document.getElementById('valExp').textContent=this.value"
                  onchange="ctl('exposure', this.value)"/>
         </div>
         <div class="row">
-          <label><input id="chkAutoFocus" type="checkbox" checked onchange="onAutoFocusToggle(this.checked)"/> Auto Focus</label>
+          <label><input id="chkAutoFocus" type="checkbox" checked onchange="onAutoFocusToggle(this.checked)"/> <span data-i18n="lbl_af">Auto Focus</span></label>
         </div>
         <div class="slider-row">
-          <label><span>Manual Focus</span><span id="valFocus">0.00</span></label>
+          <label><span data-i18n="lbl_mf">Manual Focus</span><span id="valFocus">0.00</span></label>
           <input id="rngFocus" type="range" min="0" max="1" step="0.02" disabled
                  oninput="document.getElementById('valFocus').textContent=Number(this.value).toFixed(2)"
                  onchange="ctl('focus', this.value)"/>
@@ -173,57 +180,124 @@
       </div>
 
       <div class="card">
-        <h3>Virtual Background</h3>
+        <h3 data-i18n="card_bg">Virtual Background</h3>
         <div class="row">
-          <label>Mode:
+          <label><span data-i18n="lbl_mode">Mode:</span>
             <select id="selBg" onchange="ctl('bg', this.value)">
-              <option value="off">Off</option>
-              <option value="blur">Blur</option>
-              <option value="green">Green Screen</option>
-              <option value="office">Office</option>
-              <option value="studio">Studio</option>
-              <option value="sunset">Sunset</option>
-              <option value="custom">Custom Photo</option>
+              <option value="off" data-i18n="bg_off">Off</option>
+              <option value="blur" data-i18n="bg_blur">Blur</option>
+              <option value="green" data-i18n="bg_green">Green Screen</option>
+              <option value="office" data-i18n="bg_office">Office</option>
+              <option value="studio" data-i18n="bg_studio">Studio</option>
+              <option value="sunset" data-i18n="bg_sunset">Sunset</option>
+              <option value="custom" data-i18n="bg_custom">Custom Photo</option>
             </select>
           </label>
         </div>
         <div class="row">
           <input id="bgFileInput" type="file" accept="image/*" style="max-width:210px; font-size:12px;"/>
-          <button onclick="uploadBg()">Upload BG</button>
+          <button data-i18n="btn_upload_bg" onclick="uploadBg()">Upload BG</button>
         </div>
       </div>
 
       <div class="card">
-        <h3>Save / Restore Parameters</h3>
+        <h3 data-i18n="card_presets">Save / Restore Parameters</h3>
         <div class="row">
-          <span>Slot 1:</span>
-          <button onclick="ctl('preset_save', 1)">Save</button>
-          <button id="btnLoad1" onclick="ctl('preset_load', 1)">Load</button>
+          <span data-i18n="slot1">Slot 1:</span>
+          <button data-i18n="btn_save" onclick="ctl('preset_save', 1)">Save</button>
+          <button id="btnLoad1" data-i18n="btn_load" onclick="ctl('preset_load', 1)">Load</button>
         </div>
         <div class="row">
-          <span>Slot 2:</span>
-          <button onclick="ctl('preset_save', 2)">Save</button>
-          <button id="btnLoad2" onclick="ctl('preset_load', 2)">Load</button>
+          <span data-i18n="slot2">Slot 2:</span>
+          <button data-i18n="btn_save" onclick="ctl('preset_save', 2)">Save</button>
+          <button id="btnLoad2" data-i18n="btn_load" onclick="ctl('preset_load', 2)">Load</button>
         </div>
         <div class="row">
-          <span>Slot 3:</span>
-          <button onclick="ctl('preset_save', 3)">Save</button>
-          <button id="btnLoad3" onclick="ctl('preset_load', 3)">Load</button>
+          <span data-i18n="slot3">Slot 3:</span>
+          <button data-i18n="btn_save" onclick="ctl('preset_save', 3)">Save</button>
+          <button id="btnLoad3" data-i18n="btn_load" onclick="ctl('preset_load', 3)">Load</button>
         </div>
         <div class="row">
-          <button class="danger" onclick="ctl('reset')">Reset to Defaults</button>
+          <button class="danger" data-i18n="btn_reset" onclick="ctl('reset')">Reset to Defaults</button>
         </div>
       </div>
     </div>
 
     <div class="endpoints" id="endpointsBox">
-      <div>MJPEG: <code id="urlMjpeg"></code> &nbsp;|&nbsp; H.264 Ultra-Low Latency: <code id="urlH264"></code> &nbsp;|&nbsp; Audio WAV: <code id="urlAudio"></code></div>
-      <div>OBS H.264 Media Source: uncheck <b>Local File</b> &rarr; Input: <code id="obsInput"></code> &rarr; Input Format: <code>h264</code> &rarr; Network Buffering: <code>0 MB</code></div>
-      <div>Low-latency preview: <code id="ffplayCmd"></code></div>
+      <div>MJPEG: <code id="urlMjpeg"></code> &nbsp;|&nbsp; <span data-i18n="h264_lbl">H.264 Ultra-Low Latency:</span> <code id="urlH264"></code> &nbsp;|&nbsp; Audio WAV: <code id="urlAudio"></code></div>
+      <div>OBS H.264 Media Source: <span data-i18n="obs_hint">uncheck <b>Local File</b> &rarr; Input:</span> <code id="obsInput"></code> &rarr; Input Format: <code>h264</code> &rarr; Network Buffering: <code>0 MB</code></div>
+      <div><span data-i18n="ffplay_lbl">Low-latency preview:</span> <code id="ffplayCmd"></code></div>
     </div>
   </div>
 
   <script>
+    const I18N = {
+      en: {
+        live: 'LIVE', connecting: 'Connecting...', clients: 'Clients', bat: 'Bat',
+        card_camera: 'Camera & Stream', btn_switch: 'Switch Camera', btn_flash: 'Flash',
+        btn_mic: 'Mic', btn_blackout: 'Blackout', btn_snap: 'Snapshot',
+        lbl_res: 'Res:', lbl_orient: 'Orient:', opt_land: 'Landscape', opt_port: 'Portrait',
+        lbl_quality: 'JPEG Quality', card_optics: 'Optics & Exposure', lbl_wb: 'White Balance:',
+        wb_auto: 'Auto', wb_inc: 'Incandescent', wb_flu: 'Fluorescent', wb_day: 'Daylight',
+        wb_cld: 'Cloudy', wb_shd: 'Shade', btn_ae: 'AE Lock', btn_awb: 'AWB Lock',
+        btn_stab: 'Stabilize', lbl_zoom: 'Zoom', lbl_exp: 'Exposure', lbl_af: 'Auto Focus',
+        lbl_mf: 'Manual Focus', card_bg: 'Virtual Background', lbl_mode: 'Mode:',
+        bg_off: 'Off', bg_blur: 'Blur', bg_green: 'Green Screen', bg_office: 'Office',
+        bg_studio: 'Studio', bg_sunset: 'Sunset', bg_custom: 'Custom Photo',
+        btn_upload_bg: 'Upload BG', card_presets: 'Save / Restore Parameters',
+        slot1: 'Slot 1:', slot2: 'Slot 2:', slot3: 'Slot 3:',
+        btn_save: 'Save', btn_load: 'Load', btn_reset: 'Reset to Defaults',
+        h264_lbl: 'H.264 Ultra-Low Latency:', obs_hint: 'uncheck Local File -> Input:',
+        ffplay_lbl: 'Low-latency preview:'
+      },
+      vi: {
+        live: 'TRỰC TIẾP', connecting: 'Đang kết nối...', clients: 'Máy xem', bat: 'Pin',
+        card_camera: 'Camera & Luồng phát', btn_switch: 'Đổi Camera', btn_flash: 'Đèn Flash',
+        btn_mic: 'Micro', btn_blackout: 'Màn đen', btn_snap: 'Chụp ảnh',
+        lbl_res: 'Độ phân giải:', lbl_orient: 'Hướng:', opt_land: 'Ngang', opt_port: 'Dọc',
+        lbl_quality: 'Chất lượng JPEG', card_optics: 'Quang học & Phơi sáng', lbl_wb: 'Cân bằng trắng:',
+        wb_auto: 'Tự động', wb_inc: 'Đèn sợi đốt', wb_flu: 'Đèn huỳnh quang', wb_day: 'Ban ngày',
+        wb_cld: 'Trời mây', wb_shd: 'Bóng râm', btn_ae: 'Khóa AE', btn_awb: 'Khóa AWB',
+        btn_stab: 'Chống rung', lbl_zoom: 'Thu phóng', lbl_exp: 'Bù sáng', lbl_af: 'Lấy nét tự động',
+        lbl_mf: 'Lấy nét tay', card_bg: 'Nền ảo & Tách nền', lbl_mode: 'Chế độ:',
+        bg_off: 'Tắt', bg_blur: 'Làm mờ', bg_green: 'Phông xanh', bg_office: 'Văn phòng',
+        bg_studio: 'Studio', bg_sunset: 'Hoàng hôn', bg_custom: 'Ảnh tùy chọn',
+        btn_upload_bg: 'Tải ảnh nền', card_presets: 'Lưu / Khôi phục thông số',
+        slot1: 'Khe 1:', slot2: 'Khe 2:', slot3: 'Khe 3:',
+        btn_save: 'Lưu', btn_load: 'Tải', btn_reset: 'Khôi phục mặc định',
+        h264_lbl: 'H.264 độ trễ cực thấp:', obs_hint: 'bỏ chọn Local File -> Input:',
+        ffplay_lbl: 'Xem trước độ trễ thấp:'
+      }
+    };
+
+    const urlToken = new URLSearchParams(window.location.search).get('token');
+    function withToken(path) {
+      if (!urlToken) return path;
+      const sep = path.includes('?') ? '&' : '?';
+      return `${path}${sep}token=${encodeURIComponent(urlToken)}`;
+    }
+
+    let curLang = localStorage.getItem('odc_lang') || (navigator.language && navigator.language.toLowerCase().startsWith('vi') ? 'vi' : 'en');
+    function applyLanguage() {
+      const dict = I18N[curLang] || I18N.en;
+      document.documentElement.lang = curLang;
+      document.getElementById('liveBadge').textContent = dict.live;
+      document.getElementById('langToggle').textContent = curLang === 'vi' ? 'VI | EN' : 'EN | VI';
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+      });
+    }
+    function toggleLang() {
+      curLang = curLang === 'en' ? 'vi' : 'en';
+      localStorage.setItem('odc_lang', curLang);
+      applyLanguage();
+      refreshStatus();
+    }
+
+    document.getElementById('videoStream').src = withToken('/video');
+    applyLanguage();
+
     const dragging = new Set();
     ['rngQuality','rngZoom','rngExp','rngFocus'].forEach(id => {
       const el = document.getElementById(id);
@@ -233,11 +307,11 @@
     });
 
     async function ctl(cmd, val) {
-      const url = val !== undefined
+      const base = val !== undefined
         ? `/v1/ctl?cmd=${encodeURIComponent(cmd)}&value=${encodeURIComponent(val)}`
         : `/v1/ctl?cmd=${encodeURIComponent(cmd)}`;
       try {
-        const res = await fetch(url);
+        const res = await fetch(withToken(base));
         const data = await res.json();
         applyStatus(data);
       } catch (e) {}
@@ -255,7 +329,7 @@
       const input = document.getElementById('bgFileInput');
       if (!input.files || !input.files[0]) return;
       try {
-        const res = await fetch('/v1/bg_image', { method: 'POST', body: input.files[0] });
+        const res = await fetch(withToken('/v1/bg_image'), { method: 'POST', body: input.files[0] });
         if (res.ok) {
           const data = await res.json();
           applyStatus(data);
@@ -264,10 +338,11 @@
     }
 
     function applyStatus(d) {
+      const dict = I18N[curLang] || I18N.en;
       const actual = (d.actualWidth && d.actualHeight) ? `${d.actualWidth}x${d.actualHeight}` : d.resolution;
       const totalClients = (d.videoClients || 0) + (d.h264Clients || 0);
       document.getElementById('stats').textContent =
-        `${d.resolution} (${actual}) • ${d.fps} FPS • Clients: ${totalClients} • Bat: ${d.battery}%`;
+        `${d.resolution} (${actual}) • ${d.fps} FPS • ${dict.clients}: ${totalClients} • ${dict.bat}: ${d.battery}%`;
 
       const errEl = document.getElementById('errorBanner');
       if (d.error) {
@@ -333,16 +408,17 @@
       }
 
       const base = `http://${d.ip}:${d.port}`;
-      document.getElementById('urlMjpeg').textContent = `${base}/video`;
-      document.getElementById('urlH264').textContent = `${base}/h264`;
-      document.getElementById('urlAudio').textContent = `${base}/audio.wav`;
-      document.getElementById('obsInput').textContent = `${base}/h264`;
-      document.getElementById('ffplayCmd').textContent = `ffplay -fflags nobuffer -flags low_delay -framedrop -f h264 ${base}/h264`;
+      const suffix = urlToken ? `?token=${encodeURIComponent(urlToken)}` : '';
+      document.getElementById('urlMjpeg').textContent = `${base}/video${suffix}`;
+      document.getElementById('urlH264').textContent = `${base}/h264${suffix}`;
+      document.getElementById('urlAudio').textContent = `${base}/audio.wav${suffix}`;
+      document.getElementById('obsInput').textContent = `${base}/h264${suffix}`;
+      document.getElementById('ffplayCmd').textContent = `ffplay -fflags nobuffer -flags low_delay -framedrop -f h264 "${base}/h264${suffix}"`;
     }
 
     async function refreshStatus() {
       try {
-        const res = await fetch('/v1/status');
+        const res = await fetch(withToken('/v1/status'));
         const data = await res.json();
         applyStatus(data);
       } catch (e) {}

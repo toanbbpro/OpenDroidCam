@@ -22,9 +22,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.google.android.gms.ads.MobileAds
+import com.opendroidcam.app.model.AppLanguage
 import com.opendroidcam.app.model.StreamState
 import com.opendroidcam.app.service.StreamingService
 import com.opendroidcam.app.ui.OpenDroidCamScreen
+import com.opendroidcam.app.ui.localizedContext
 import com.opendroidcam.app.ui.theme.OpenDroidCamTheme
 
 class MainActivity : ComponentActivity() {
@@ -57,10 +59,12 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            val ok = streamingService?.setCustomBackgroundFromUri(uri) == true
+            val svc = streamingService
+            val ok = svc?.setCustomBackgroundFromUri(uri) == true
+            val lCtx = localizedContext(svc?.state?.value?.language ?: AppLanguage.SYSTEM)
             Toast.makeText(
                 this,
-                if (ok) "Custom virtual background applied" else "Failed to load background image",
+                lCtx.getString(if (ok) R.string.bg_applied else R.string.bg_failed),
                 Toast.LENGTH_SHORT
             ).show()
         }

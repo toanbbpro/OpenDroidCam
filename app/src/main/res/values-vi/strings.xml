@@ -1,0 +1,90 @@
+<resources>
+    <string name="app_name">OpenDroidCam</string>
+    <string name="notification_channel_name">Phát camera trực tiếp</string>
+    <string name="notification_channel_desc">Giữ OpenDroidCam phát nền ổn định</string>
+    <string name="notification_live_title">OpenDroidCam đang phát</string>
+    <string name="notification_live_text">Đang phát tại http://%1$s:%2$d/video</string>
+    <string name="action_stop">Dừng</string>
+
+    <string name="status_live">TRỰC TIẾP</string>
+    <string name="status_standby">CHỜ</string>
+    <string name="clients_count">%1$d máy xem</string>
+    <string name="usb_only_badge">Chỉ USB (127.0.0.1:%1$d)</string>
+    <string name="usb_adb_hint">USB ADB: adb forward tcp:%1$d tcp:%1$d</string>
+    <string name="pin_badge">Mã PIN: %1$s</string>
+    <string name="copied_toast">Đã sao chép: %1$s</string>
+
+    <string name="blackout_streaming">ĐANG PHÁT Ở CHẾ ĐỘ MÀN ĐEN</string>
+    <string name="blackout_idle">ĐÃ ẨN XEM TRƯỚC</string>
+    <string name="blackout_tap_wake">Chạm bất kỳ đâu để bật lại màn hình</string>
+
+    <string name="select_lens">Chọn ống kính camera</string>
+    <string name="virtual_background">Nền ảo &amp; Tách nền</string>
+    <string name="pick_bg_photo">Chọn ảnh nền</string>
+    <string name="bg_off">Tắt</string>
+    <string name="bg_blur">Làm mờ</string>
+    <string name="bg_green">Phông xanh</string>
+    <string name="bg_office">Văn phòng</string>
+    <string name="bg_studio">Studio</string>
+    <string name="bg_sunset">Hoàng hôn</string>
+    <string name="bg_custom">Tùy chọn</string>
+
+    <string name="wb_auto">Tự động</string>
+    <string name="wb_incandescent">Đèn sợi đốt</string>
+    <string name="wb_fluorescent">Đèn huỳnh quang</string>
+    <string name="wb_daylight">Ban ngày</string>
+    <string name="wb_cloudy">Trời mây</string>
+    <string name="wb_shade">Bóng râm</string>
+
+    <string name="ae_lock">Khóa sáng AE</string>
+    <string name="awb_lock">Khóa màu AWB</string>
+    <string name="stabilize">Chống rung</string>
+    <string name="auto_focus">Lấy nét tự động</string>
+    <string name="focus_distance">Khoảng nét tay: %1$s</string>
+    <string name="zoom_label">Thu phóng: %1$s</string>
+    <string name="exposure_label">Bù sáng: %1$d</string>
+
+    <string name="settings_title">Cài đặt OpenDroidCam</string>
+    <string name="language_label">Ngôn ngữ</string>
+    <string name="lang_system">Theo hệ thống</string>
+    <string name="lang_en">English</string>
+    <string name="lang_vi">Tiếng Việt</string>
+
+    <string name="http_port_label">Cổng HTTP (dừng phát để sửa)</string>
+    <string name="target_fps_label">FPS mục tiêu: %1$d</string>
+    <string name="jpeg_quality_label">Chất lượng JPEG: %1$d%%</string>
+    <string name="h264_bitrate_label">Bitrate H.264: %1$d Mbps</string>
+    <string name="orientation_label">Hướng khung hình</string>
+    <string name="orient_landscape">Ngang</string>
+    <string name="orient_portrait">Dọc</string>
+    <string name="keep_screen_on">Giữ màn hình luôn sáng</string>
+
+    <string name="security_section">Bảo mật &amp; Mạng</string>
+    <string name="usb_only_mode">Chỉ kết nối USB (Localhost 127.0.0.1)</string>
+    <string name="require_pin_auth">Yêu cầu mã PIN / Mật khẩu</string>
+    <string name="stream_pin_label">Mã PIN / Token</string>
+    <string name="regenerate_pin">Đổi PIN</string>
+
+    <string name="presets_title">Bộ thông số đã lưu</string>
+    <string name="slot_label">Khe %1$d</string>
+    <string name="btn_save">Lưu</string>
+    <string name="btn_load">Tải</string>
+    <string name="reset_defaults">Khôi phục mặc định</string>
+
+    <string name="perm_description">Cần quyền Camera và Micro để phát video và âm thanh tới OBS, VLC hoặc trình duyệt.</string>
+    <string name="perm_grant">Cấp quyền</string>
+
+    <string name="cd_battery">Pin</string>
+    <string name="cd_settings">Cài đặt</string>
+    <string name="cd_copy_url">Sao chép đường dẫn phát</string>
+    <string name="cd_switch_camera">Đổi camera</string>
+    <string name="cd_toggle_flash">Bật/tắt đèn flash</string>
+    <string name="cd_start_stream">Bắt đầu phát</string>
+    <string name="cd_stop_stream">Dừng phát</string>
+    <string name="cd_toggle_mic">Bật/tắt micro</string>
+    <string name="cd_camera_tuning">Tinh chỉnh camera</string>
+    <string name="cd_blackout_mode">Chế độ màn đen</string>
+
+    <string name="bg_applied">Đã áp dụng ảnh nền ảo</string>
+    <string name="bg_failed">Không thể đọc ảnh nền</string>
+</resources>

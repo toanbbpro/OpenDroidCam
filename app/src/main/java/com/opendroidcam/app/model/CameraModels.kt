@@ -68,6 +68,20 @@ enum class BackgroundMode(
     }
 }
 
+enum class AppLanguage(
+    val code: String,
+    val label: String
+) {
+    SYSTEM("system", "System"),
+    EN("en", "English"),
+    VI("vi", "Tiếng Việt");
+
+    companion object {
+        fun fromCode(code: String): AppLanguage? =
+            entries.firstOrNull { it.code.equals(code.trim(), ignoreCase = true) || it.name.equals(code.trim(), ignoreCase = true) }
+    }
+}
+
 data class CameraLensInfo(
     val cameraId: String,
     val isFront: Boolean,
@@ -113,6 +127,10 @@ data class StreamState(
     val actualHeight: Int = 0,
     val blackoutMode: Boolean = false,
     val keepScreenOn: Boolean = true,
+    val authEnabled: Boolean = false,
+    val authToken: String = "",
+    val usbOnlyMode: Boolean = false,
+    val language: AppLanguage = AppLanguage.SYSTEM,
     val batteryPercent: Int = 100,
     val presetSlots: List<Boolean> = listOf(false, false, false),
     val errorMessage: String? = null

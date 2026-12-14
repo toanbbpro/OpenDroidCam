@@ -3,7 +3,7 @@ mod mjpeg;
 mod vcam;
 
 use chroma::{apply_chroma_key, ChromaBackground};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use mjpeg::MjpegReader;
 use serde::Deserialize;
 use std::fs;
@@ -17,6 +17,12 @@ use vcam::{BackendChoice, VirtualCamOutput};
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+enum ClientLang {
+    En,
+    Vi,
+}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -61,6 +67,14 @@ struct Args {
     #[arg(long)]
     chroma_bg: Option<PathBuf>,
 
+    /// Stream PIN / Auth token when PIN protection is enabled on the phone
+    #[arg(long)]
+    token: Option<String>,
+
+    /// Console language (en, vi)
+    #[arg(long, value_enum, default_value_t = ClientLang::En)]
+    lang: ClientLang,
+
     /// Virtual camera output FPS
     #[arg(long, default_value_t = 30.0)]
     fps: f64,
@@ -82,8 +96,46 @@ struct PhoneStatus {
     bg_mode: String,
 }
 
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.as_bytes() {
+        let ch = *b as char;
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
 fn build_base_url(host: &str, port: u16) -> String {
     format!("http://{host}:{port}")
+}
+
+fn http_get(url: &str, token: Option<&str>, timeout_secs: u64) -> Result<ureq::Response, ureq::Error> {
+    let mut req = ureq::get(url).timeout(Duration::from_secs(timeout_secs));
+    if let Some(t) = token {
+        if !t.is_empty() {
+            req = req.set("X-Auth-Token", t);
+        }
+    }
+    req.call()
+}
+
+fn format_ureq_err(err: ureq::Error, lang: ClientLang) -> String {
+    match err {
+        ureq::Error::Status(401, _) => match lang {
+            ClientLang::Vi => {
+                "HTTP 401 Unauthorized: Điện thoại đang bật mã PIN. Hãy truyền thêm --token <PIN>."
+                    .to_string()
+            }
+            ClientLang::En => {
+                "HTTP 401 Unauthorized: Phone requires a PIN. Pass --token <PIN>.".to_string()
+            }
+        },
+        other => format!("HTTP error: {other}"),
+    }
 }
 
 fn setup_adb_forward(port: u16) -> Result<(), String> {
@@ -116,19 +168,28 @@ fn detect_usb_device() -> bool {
 fn resolve_host(args: &Args) -> Result<String, String> {
     if args.usb {
         setup_adb_forward(args.port)?;
-        println!("USB ADB forward active on 127.0.0.1:{}", args.port);
+        match args.lang {
+            ClientLang::Vi => println!("Đã chuyển tiếp cổng USB ADB tại 127.0.0.1:{}", args.port),
+            ClientLang::En => println!("USB ADB forward active on 127.0.0.1:{}", args.port),
+        }
         return Ok("127.0.0.1".to_string());
     }
     if let Some(ip) = &args.ip {
         return Ok(ip.trim().to_string());
     }
     if detect_usb_device() {
-        println!("Detected Android device over USB. Setting up ADB port forward...");
+        match args.lang {
+            ClientLang::Vi => println!("Phát hiện thiết bị Android qua USB. Đang thiết lập ADB forward..."),
+            ClientLang::En => println!("Detected Android device over USB. Setting up ADB port forward..."),
+        }
         setup_adb_forward(args.port)?;
         return Ok("127.0.0.1".to_string());
     }
 
-    print!("Enter phone IP address (e.g. 192.168.1.50) or 'usb': ");
+    match args.lang {
+        ClientLang::Vi => print!("Nhập IP Wi-Fi điện thoại (vd: 192.168.1.50) hoặc 'usb': "),
+        ClientLang::En => print!("Enter phone IP address (e.g. 192.168.1.50) or 'usb': "),
+    }
     io::stdout().flush().map_err(|e| e.to_string())?;
     let mut input = String::new();
     io::stdin().read_line(&mut input).map_err(|e| e.to_string())?;
@@ -138,7 +199,10 @@ fn resolve_host(args: &Args) -> Result<String, String> {
         return Ok("127.0.0.1".to_string());
     }
     if trimmed.is_empty() {
-        return Err("No IP address provided".to_string());
+        return Err(match args.lang {
+            ClientLang::Vi => "Chưa nhập địa chỉ IP".to_string(),
+            ClientLang::En => "No IP address provided".to_string(),
+        });
     }
     Ok(trimmed.to_string())
 }
@@ -159,6 +223,7 @@ fn ensure_vcam(
     height: u32,
     fps: f64,
     backend: BackendChoice,
+    lang: ClientLang,
 ) -> Result<(), String> {
     let needs_reopen = match vcam {
         Some(cam) => cam.width != width || cam.height != height,
@@ -168,22 +233,33 @@ fn ensure_vcam(
         *vcam = None;
         let created = VirtualCamOutput::open(width, height, fps, backend)
             .map_err(|e| format!("Failed to open virtual camera ({width}x{height}): {e}"))?;
-        println!("Virtual webcam active: {width}x{height} @ {fps} FPS ({backend:?})");
+        match lang {
+            ClientLang::Vi => println!("Webcam ảo đang chạy: {width}x{height} @ {fps} FPS ({backend:?})"),
+            ClientLang::En => println!("Virtual webcam active: {width}x{height} @ {fps} FPS ({backend:?})"),
+        }
         *vcam = Some(created);
     }
     Ok(())
 }
 
-fn upload_bg_image(base_url: &str, path: &PathBuf) -> Result<(), String> {
+fn upload_bg_image(base_url: &str, path: &PathBuf, token: Option<&str>, lang: ClientLang) -> Result<(), String> {
     let bytes = fs::read(path)
         .map_err(|e| format!("Failed to read background image {}: {e}", path.display()))?;
     let url = format!("{base_url}/v1/bg_image");
-    ureq::post(&url)
+    let mut req = ureq::post(&url)
         .timeout(Duration::from_secs(10))
-        .set("Content-Type", "application/octet-stream")
-        .send_bytes(&bytes)
-        .map_err(|e| format!("Failed to upload background image: {e}"))?;
-    println!("Uploaded custom virtual background to phone.");
+        .set("Content-Type", "application/octet-stream");
+    if let Some(t) = token {
+        if !t.is_empty() {
+            req = req.set("X-Auth-Token", t);
+        }
+    }
+    req.send_bytes(&bytes)
+        .map_err(|e| format_ureq_err(e, lang))?;
+    match lang {
+        ClientLang::Vi => println!("Đã tải ảnh nền ảo lên điện thoại."),
+        ClientLang::En => println!("Uploaded custom virtual background to phone."),
+    }
     Ok(())
 }
 
@@ -191,15 +267,14 @@ fn stream_mjpeg(
     base_url: &str,
     fps: f64,
     backend: BackendChoice,
+    token: Option<&str>,
+    lang: ClientLang,
     running: &AtomicBool,
     vcam: &mut Option<VirtualCamOutput>,
     chroma_bg: &mut Option<ChromaBackground>,
 ) -> Result<(), String> {
     let url = format!("{base_url}/video");
-    let resp = ureq::get(&url)
-        .timeout(Duration::from_secs(10))
-        .call()
-        .map_err(|e| format!("HTTP connect error: {e}"))?;
+    let resp = http_get(&url, token, 10).map_err(|e| format_ureq_err(e, lang))?;
 
     let mut reader = MjpegReader::new(resp.into_reader());
     let mut frame_count: u64 = 0;
@@ -220,7 +295,7 @@ fn stream_mjpeg(
             apply_chroma_key(&mut rgb, bg_rgb);
         }
 
-        ensure_vcam(vcam, w, h, fps, backend)?;
+        ensure_vcam(vcam, w, h, fps, backend, lang)?;
         if let Some(cam) = vcam.as_mut() {
             cam.send_rgb(&rgb)
                 .map_err(|e| format!("VirtualCam send error: {e}"))?;
@@ -229,7 +304,10 @@ fn stream_mjpeg(
         frame_count += 1;
         if last_log.elapsed() >= Duration::from_secs(5) {
             let actual_fps = frame_count as f64 / last_log.elapsed().as_secs_f64();
-            println!("Streaming MJPEG {w}x{h} ({actual_fps:.1} FPS)");
+            match lang {
+                ClientLang::Vi => println!("Đang phát MJPEG {w}x{h} ({actual_fps:.1} FPS)"),
+                ClientLang::En => println!("Streaming MJPEG {w}x{h} ({actual_fps:.1} FPS)"),
+            }
             frame_count = 0;
             last_log = Instant::now();
         }
@@ -243,11 +321,16 @@ fn stream_h264_ffmpeg(
     height: u32,
     fps: f64,
     backend: BackendChoice,
+    token: Option<&str>,
+    lang: ClientLang,
     running: &AtomicBool,
     vcam: &mut Option<VirtualCamOutput>,
     chroma_bg: &mut Option<ChromaBackground>,
 ) -> Result<(), String> {
-    let url = format!("{base_url}/h264");
+    let url = match token {
+        Some(t) if !t.is_empty() => format!("{base_url}/h264?token={}", percent_encode(t)),
+        _ => format!("{base_url}/h264"),
+    };
     let mut child = Command::new("ffmpeg")
         .args([
             "-fflags",
@@ -274,7 +357,7 @@ fn stream_h264_ffmpeg(
         .take()
         .ok_or_else(|| "Missing ffmpeg stdout".to_string())?;
 
-    ensure_vcam(vcam, width, height, fps, backend)?;
+    ensure_vcam(vcam, width, height, fps, backend, lang)?;
     let frame_len = (width as usize) * (height as usize) * 3;
     let mut buf = vec![0u8; frame_len];
     let mut frame_count: u64 = 0;
@@ -296,7 +379,10 @@ fn stream_h264_ffmpeg(
         frame_count += 1;
         if last_log.elapsed() >= Duration::from_secs(5) {
             let actual_fps = frame_count as f64 / last_log.elapsed().as_secs_f64();
-            println!("Streaming H.264 {width}x{height} ({actual_fps:.1} FPS)");
+            match lang {
+                ClientLang::Vi => println!("Đang phát H.264 {width}x{height} ({actual_fps:.1} FPS)"),
+                ClientLang::En => println!("Streaming H.264 {width}x{height} ({actual_fps:.1} FPS)"),
+            }
             frame_count = 0;
             last_log = Instant::now();
         }
@@ -309,6 +395,7 @@ fn stream_h264_ffmpeg(
 
 fn main() {
     let args = Args::parse();
+    let token = args.token.as_deref();
 
     let mut chroma_bg = match &args.chroma_bg {
         Some(path) => match ChromaBackground::load(path) {
@@ -337,37 +424,52 @@ fn main() {
     });
 
     if let Some(res) = &args.resolution {
-        let ctl_url = format!("{base_url}/v1/ctl?cmd=resolution&value={res}");
-        let _ = ureq::get(&ctl_url).timeout(Duration::from_secs(3)).call();
+        let ctl_url = format!("{base_url}/v1/ctl?cmd=resolution&value={}", percent_encode(res));
+        let _ = http_get(&ctl_url, token, 3);
     }
 
     if let Some(bg_path) = &args.bg_image {
-        if let Err(e) = upload_bg_image(&base_url, bg_path) {
+        if let Err(e) = upload_bg_image(&base_url, bg_path, token, args.lang) {
             eprintln!("Warning: {e}");
         }
     } else if chroma_bg.is_some() {
         let ctl_url = format!("{base_url}/v1/ctl?cmd=bg&value=green");
-        let _ = ureq::get(&ctl_url).timeout(Duration::from_secs(3)).call();
+        let _ = http_get(&ctl_url, token, 3);
     } else if let Some(bg_mode) = &args.bg {
-        let ctl_url = format!("{base_url}/v1/ctl?cmd=bg&value={bg_mode}");
-        let _ = ureq::get(&ctl_url).timeout(Duration::from_secs(3)).call();
+        let ctl_url = format!("{base_url}/v1/ctl?cmd=bg&value={}", percent_encode(bg_mode));
+        let _ = http_get(&ctl_url, token, 3);
     }
 
-    println!("Connecting to OpenDroidCam at {base_url} (Ctrl+C to stop)...");
+    match args.lang {
+        ClientLang::Vi => println!("Đang kết nối OpenDroidCam tại {base_url} (Ctrl+C để dừng)..."),
+        ClientLang::En => println!("Connecting to OpenDroidCam at {base_url} (Ctrl+C to stop)..."),
+    }
     let mut vcam: Option<VirtualCamOutput> = None;
 
     while running.load(Ordering::Relaxed) {
-        let status: Option<PhoneStatus> = ureq::get(&format!("{base_url}/v1/status"))
-            .timeout(Duration::from_secs(3))
-            .call()
-            .ok()
-            .and_then(|resp| resp.into_json().ok());
+        let status: Option<PhoneStatus> = match http_get(&format!("{base_url}/v1/status"), token, 3) {
+            Ok(resp) => resp.into_json().ok(),
+            Err(e) => {
+                if matches!(e, ureq::Error::Status(401, _)) {
+                    eprintln!("{}", format_ureq_err(e, args.lang));
+                    std::thread::sleep(Duration::from_secs(3));
+                    continue;
+                }
+                None
+            }
+        };
 
         if let Some(ref st) = status {
-            println!(
-                "Phone status: {} ({}x{} @ {} FPS target, bg={}, battery {}%)",
-                st.resolution, st.actual_width, st.actual_height, st.target_fps, st.bg_mode, st.battery
-            );
+            match args.lang {
+                ClientLang::Vi => println!(
+                    "Trạng thái: {} ({}x{} @ {} FPS, nền={}, pin {}%)",
+                    st.resolution, st.actual_width, st.actual_height, st.target_fps, st.bg_mode, st.battery
+                ),
+                ClientLang::En => println!(
+                    "Phone status: {} ({}x{} @ {} FPS target, bg={}, battery {}%)",
+                    st.resolution, st.actual_width, st.actual_height, st.target_fps, st.bg_mode, st.battery
+                ),
+            }
         }
 
         let result = if args.h264 {
@@ -382,33 +484,56 @@ fn main() {
                 h,
                 args.fps,
                 args.backend,
+                token,
+                args.lang,
                 &running,
                 &mut vcam,
                 &mut chroma_bg,
             )
         } else {
-            stream_mjpeg(&base_url, args.fps, args.backend, &running, &mut vcam, &mut chroma_bg)
+            stream_mjpeg(
+                &base_url,
+                args.fps,
+                args.backend,
+                token,
+                args.lang,
+                &running,
+                &mut vcam,
+                &mut chroma_bg,
+            )
         };
 
         if let Err(err) = result {
             if !running.load(Ordering::Relaxed) {
                 break;
             }
-            eprintln!("{err}. Reconnecting in 2s...");
+            match args.lang {
+                ClientLang::Vi => eprintln!("{err}. Thử kết nối lại sau 2 giây..."),
+                ClientLang::En => eprintln!("{err}. Reconnecting in 2s..."),
+            }
             std::thread::sleep(Duration::from_secs(2));
         }
     }
 
-    println!("OpenDroidCam client stopped.");
+    match args.lang {
+        ClientLang::Vi => println!("Đã dừng OpenDroidCam client."),
+        ClientLang::En => println!("OpenDroidCam client stopped."),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::build_base_url;
+    use super::{build_base_url, percent_encode};
 
     #[test]
     fn builds_expected_base_url() {
         assert_eq!(build_base_url("192.168.1.50", 4747), "http://192.168.1.50:4747");
         assert_eq!(build_base_url("127.0.0.1", 5000), "http://127.0.0.1:5000");
+    }
+
+    #[test]
+    fn percent_encodes_query_special_chars() {
+        assert_eq!(percent_encode("abc123-_."), "abc123-_.");
+        assert_eq!(percent_encode("a&b=c #1"), "a%26b%3Dc%20%231");
     }
 }

@@ -65,9 +65,26 @@ class BackgroundProcessor(private val context: Context) {
 
     fun saveCustomBackground(bytes: ByteArray): Boolean {
         return try {
-            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            if (srcW <= 0 || srcH <= 0 || srcW > 8192 || srcH > 8192) {
+                Log.w(TAG, "Rejected invalid or oversized custom background: ${srcW}x${srcH}")
+                return false
+            }
+
+            var sampleSize = 1
+            while (srcW / sampleSize > 2048 || srcH / sampleSize > 2048) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return false
+            customBgFile.outputStream().use { out ->
+                decoded.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            }
             decoded.recycle()
-            customBgFile.writeBytes(bytes)
             cachedCustomMtime = -1L
             cachedCustomDims = null
             cachedCustomPixels = null

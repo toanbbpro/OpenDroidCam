@@ -29,6 +29,7 @@ import com.opendroidcam.app.audio.AudioCaptureEngine
 import com.opendroidcam.app.camera.CameraController
 import com.opendroidcam.app.encoder.EncodedFrame
 import com.opendroidcam.app.encoder.H264Encoder
+import com.opendroidcam.app.model.AppLanguage
 import com.opendroidcam.app.model.BackgroundMode
 import com.opendroidcam.app.model.StreamOrientation
 import com.opendroidcam.app.model.StreamState
@@ -39,6 +40,8 @@ import com.opendroidcam.app.model.withPersisted
 import com.opendroidcam.app.server.ServerControlCallback
 import com.opendroidcam.app.server.StreamHttpServer
 import com.opendroidcam.app.settings.SettingsStore
+import com.opendroidcam.app.ui.localizedContext
+import com.opendroidcam.app.util.AuthUtils
 import com.opendroidcam.app.util.HttpQuery
 import com.opendroidcam.app.util.NetworkUtils
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +92,14 @@ class StreamingService : LifecycleService(), ServerControlCallback {
             assets.open("dashboard.html").bufferedReader().use { it.readText() }
         } catch (_: Exception) {
             "<html><body><h2>OpenDroidCam Dashboard</h2><img src='/video'/></body></html>"
+        }
+    }
+
+    private val cachedLogoPng: ByteArray? by lazy {
+        try {
+            assets.open("logo.png").use { it.readBytes() }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -241,7 +252,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
         ContextCompat.startForegroundService(this, Intent(this, StreamingService::class.java))
         acquireWakeLock()
         acquireWifiLock()
-        startForegroundNotification(current.ipAddress, current.port)
+        startForegroundNotification(if (current.usbOnlyMode) "127.0.0.1" else current.ipAddress, current.port)
 
         cameraController.targetFps = current.targetFps
         cameraController.jpegQuality = current.jpegQuality
@@ -256,7 +267,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
             audioEngine.start(lifecycleScope)
         }
 
-        httpServer.start(lifecycleScope, current.port)
+        httpServer.start(lifecycleScope, current.port, current.usbOnlyMode)
         _state.update { it.copy(isStreaming = true, errorMessage = null) }
     }
 
@@ -400,6 +411,8 @@ class StreamingService : LifecycleService(), ServerControlCallback {
     }
 
     override fun dashboardHtml(): String = cachedDashboardHtml
+
+    override fun logoPngBytes(): ByteArray? = cachedLogoPng
 
     override fun onUploadBackgroundImage(bytes: ByteArray): Boolean {
         val ok = cameraController.saveCustomBackground(bytes)
@@ -573,6 +586,44 @@ class StreamingService : LifecycleService(), ServerControlCallback {
         _state.update { it.copy(keepScreenOn = enabled) }
     }
 
+    fun setAuthEnabled(enabled: Boolean) {
+        _state.update { cur ->
+            val token = if (enabled && cur.authToken.isBlank()) {
+                AuthUtils.generatePin()
+            } else {
+                cur.authToken
+            }
+            cur.copy(authEnabled = enabled, authToken = token)
+        }
+    }
+
+    fun setAuthToken(token: String) {
+        _state.update { it.copy(authToken = token.take(64)) }
+    }
+
+    fun regeneratePin() {
+        _state.update { it.copy(authToken = AuthUtils.generatePin()) }
+    }
+
+    fun setUsbOnlyMode(enabled: Boolean) {
+        val prev = _state.value
+        if (prev.usbOnlyMode == enabled) return
+        _state.update { it.copy(usbOnlyMode = enabled) }
+        if (prev.isStreaming) {
+            httpServer.stop()
+            httpServer.start(lifecycleScope, prev.port, enabled)
+            startForegroundNotification(if (enabled) "127.0.0.1" else prev.ipAddress, prev.port)
+        }
+    }
+
+    fun setLanguage(lang: AppLanguage) {
+        _state.update { it.copy(language = lang) }
+        if (_state.value.isStreaming) {
+            val s = _state.value
+            startForegroundNotification(if (s.usbOnlyMode) "127.0.0.1" else s.ipAddress, s.port)
+        }
+    }
+
     fun savePreset(slot: Int) {
         if (slot !in 1..3) return
         settingsStore.savePreset(slot, _state.value.toPersisted())
@@ -659,13 +710,14 @@ class StreamingService : LifecycleService(), ServerControlCallback {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val lCtx = localizedContext(_state.value.language)
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("OpenDroidCam Live")
-            .setContentText("Streaming at http://$ip:$port/video")
+            .setContentTitle(lCtx.getString(R.string.notification_live_title))
+            .setContentText(lCtx.getString(R.string.notification_live_text, ip, port))
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setOngoing(true)
             .setContentIntent(openAppIntent)
-            .addAction(android.R.drawable.ic_media_pause, "Stop", stopIntent)
+            .addAction(android.R.drawable.ic_media_pause, lCtx.getString(R.string.action_stop), stopIntent)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

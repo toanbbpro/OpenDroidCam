@@ -1,5 +1,6 @@
 package com.opendroidcam.app
 
+import com.opendroidcam.app.model.AppLanguage
 import com.opendroidcam.app.model.BackgroundMode
 import com.opendroidcam.app.model.PersistedSettings
 import com.opendroidcam.app.model.StreamOrientation
@@ -30,7 +31,11 @@ class PersistedSettingsTest {
             stabilization = true,
             orientation = StreamOrientation.PORTRAIT,
             backgroundMode = BackgroundMode.OFFICE,
-            h264BitrateMbps = 16
+            h264BitrateMbps = 16,
+            authEnabled = true,
+            authToken = "654321",
+            usbOnlyMode = true,
+            language = AppLanguage.VI
         )
 
         val restored = PersistedSettings.fromMap(original.toMap())
@@ -52,7 +57,10 @@ class PersistedSettingsTest {
             "focusDistance" to "2.5",
             "orientation" to "upside_down",
             "backgroundMode" to "invalid_bg",
-            "h264BitrateMbps" to "100"
+            "h264BitrateMbps" to "100",
+            "authEnabled" to "nope",
+            "usbOnlyMode" to "bad",
+            "language" to "fr"
         )
 
         val parsed = PersistedSettings.fromMap(messy)
@@ -69,5 +77,9 @@ class PersistedSettingsTest {
         assertEquals(StreamOrientation.LANDSCAPE, parsed.orientation)
         assertEquals(BackgroundMode.OFF, parsed.backgroundMode)
         assertEquals(50, parsed.h264BitrateMbps)
+        assertEquals(false, parsed.authEnabled)
+        assertEquals("", parsed.authToken)
+        assertEquals(false, parsed.usbOnlyMode)
+        assertEquals(AppLanguage.SYSTEM, parsed.language)
     }
 }

@@ -10,6 +10,9 @@
 
     <MediaTemplate EmbedCab="yes" />
 
+    <Icon Id="AppIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="ManufacturerFolder" Name="OpenDroidCam">
         <Directory Id="INSTALLFOLDER" Name="Client" />
@@ -46,6 +49,7 @@
             Id="StartMenuShortcut"
             Name="OpenDroidCam Client"
             Description="Launch OpenDroidCam Windows Virtual Webcam Client"
+            Icon="AppIcon"
             Target="[INSTALLFOLDER]opendroidcam-client.exe"
             WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />

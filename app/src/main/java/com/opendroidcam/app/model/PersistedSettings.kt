@@ -18,7 +18,11 @@ data class PersistedSettings(
     val stabilization: Boolean = false,
     val orientation: StreamOrientation = StreamOrientation.LANDSCAPE,
     val backgroundMode: BackgroundMode = BackgroundMode.OFF,
-    val h264BitrateMbps: Int = 8
+    val h264BitrateMbps: Int = 8,
+    val authEnabled: Boolean = false,
+    val authToken: String = "",
+    val usbOnlyMode: Boolean = false,
+    val language: AppLanguage = AppLanguage.SYSTEM
 ) {
     fun toMap(): Map<String, String> = mapOf(
         "cameraId" to cameraId,
@@ -38,7 +42,11 @@ data class PersistedSettings(
         "stabilization" to stabilization.toString(),
         "orientation" to orientation.label,
         "backgroundMode" to backgroundMode.key,
-        "h264BitrateMbps" to h264BitrateMbps.toString()
+        "h264BitrateMbps" to h264BitrateMbps.toString(),
+        "authEnabled" to authEnabled.toString(),
+        "authToken" to authToken,
+        "usbOnlyMode" to usbOnlyMode.toString(),
+        "language" to language.code
     )
 
     companion object {
@@ -62,7 +70,11 @@ data class PersistedSettings(
                 stabilization = m["stabilization"]?.toBooleanStrictOrNull() ?: defaults.stabilization,
                 orientation = m["orientation"]?.let { StreamOrientation.fromLabel(it) } ?: defaults.orientation,
                 backgroundMode = m["backgroundMode"]?.let { BackgroundMode.fromKey(it) } ?: defaults.backgroundMode,
-                h264BitrateMbps = (m["h264BitrateMbps"]?.toIntOrNull() ?: defaults.h264BitrateMbps).coerceIn(1, 50)
+                h264BitrateMbps = (m["h264BitrateMbps"]?.toIntOrNull() ?: defaults.h264BitrateMbps).coerceIn(1, 50),
+                authEnabled = m["authEnabled"]?.toBooleanStrictOrNull() ?: defaults.authEnabled,
+                authToken = (m["authToken"] ?: defaults.authToken).take(64),
+                usbOnlyMode = m["usbOnlyMode"]?.toBooleanStrictOrNull() ?: defaults.usbOnlyMode,
+                language = m["language"]?.let { AppLanguage.fromCode(it) } ?: defaults.language
             )
         }
     }
@@ -86,7 +98,11 @@ fun StreamState.toPersisted(): PersistedSettings = PersistedSettings(
     stabilization = stabilization,
     orientation = orientation,
     backgroundMode = backgroundMode,
-    h264BitrateMbps = h264BitrateMbps
+    h264BitrateMbps = h264BitrateMbps,
+    authEnabled = authEnabled,
+    authToken = authToken,
+    usbOnlyMode = usbOnlyMode,
+    language = language
 )
 
 fun StreamState.withPersisted(p: PersistedSettings): StreamState = copy(
@@ -107,5 +123,9 @@ fun StreamState.withPersisted(p: PersistedSettings): StreamState = copy(
     stabilization = p.stabilization,
     orientation = p.orientation,
     backgroundMode = p.backgroundMode,
-    h264BitrateMbps = p.h264BitrateMbps
+    h264BitrateMbps = p.h264BitrateMbps,
+    authEnabled = p.authEnabled,
+    authToken = p.authToken,
+    usbOnlyMode = p.usbOnlyMode,
+    language = p.language
 )

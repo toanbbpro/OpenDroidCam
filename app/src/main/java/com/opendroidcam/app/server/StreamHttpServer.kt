@@ -5,6 +5,7 @@ import com.opendroidcam.app.audio.AudioCaptureEngine
 import com.opendroidcam.app.encoder.EncodedFrame
 import com.opendroidcam.app.model.StreamState
 import com.opendroidcam.app.model.VideoResolution
+import com.opendroidcam.app.util.AuthUtils
 import com.opendroidcam.app.util.HttpQuery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ interface ServerControlCallback {
     fun onUploadBackgroundImage(bytes: ByteArray): Boolean
     fun getState(): StreamState
     fun dashboardHtml(): String
+    fun logoPngBytes(): ByteArray?
     fun h264Frames(): SharedFlow<EncodedFrame>?
     fun h264Config(): ByteArray?
     fun requestKeyFrame()
@@ -48,10 +50,15 @@ class StreamHttpServer(
     companion object {
         private const val TAG = "StreamHttpServer"
         private const val BOUNDARY = "opendroidcamframe"
+        private const val MAX_CONCURRENT_CLIENTS = 16
+        private const val MAX_LINE_LENGTH = 4096
+        private const val MAX_HEADERS = 32
+        private const val HEADER_READ_TIMEOUT_MS = 10_000
     }
 
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
+    private val activeConnections = AtomicInteger(0)
     private val videoClientCount = AtomicInteger(0)
     private val h264ClientCount = AtomicInteger(0)
     private val audioClientCount = AtomicInteger(0)
@@ -60,23 +67,49 @@ class StreamHttpServer(
     var isRunning: Boolean = false
         private set
 
-    fun start(scope: CoroutineScope, port: Int) {
+    fun start(scope: CoroutineScope, port: Int, bindLocalhostOnly: Boolean = false) {
         if (isRunning) return
 
         acceptJob = scope.launch(Dispatchers.IO) {
             try {
+                val bindAddr = if (bindLocalhostOnly) {
+                    InetSocketAddress("127.0.0.1", port)
+                } else {
+                    InetSocketAddress(port)
+                }
                 val server = ServerSocket().apply {
                     reuseAddress = true
-                    bind(InetSocketAddress(port))
+                    bind(bindAddr)
                 }
                 serverSocket = server
                 isRunning = true
-                Log.i(TAG, "HTTP Server listening on port $port")
+                Log.i(TAG, "HTTP Server listening on ${bindAddr.hostString}:$port")
 
                 while (isActive && isRunning) {
                     val client = server.accept()
+                    val currentCount = activeConnections.incrementAndGet()
+                    if (currentCount > MAX_CONCURRENT_CLIENTS) {
+                        activeConnections.decrementAndGet()
+                        launch(Dispatchers.IO) {
+                            runCatching {
+                                client.use { sock ->
+                                    sendTextResponse(
+                                        sock.getOutputStream(),
+                                        503,
+                                        "text/plain",
+                                        "Too many concurrent connections"
+                                    )
+                                }
+                            }
+                        }
+                        continue
+                    }
                     launch(Dispatchers.IO) {
-                        handleClient(client, this)
+                        try {
+                            handleClient(client, this)
+                        } finally {
+                            activeConnections.decrementAndGet()
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -98,6 +131,7 @@ class StreamHttpServer(
         } catch (_: Exception) {
         }
         serverSocket = null
+        activeConnections.set(0)
         videoClientCount.set(0)
         h264ClientCount.set(0)
         audioClientCount.set(0)
@@ -108,44 +142,111 @@ class StreamHttpServer(
     private suspend fun handleClient(socket: Socket, scope: CoroutineScope) {
         socket.use { client ->
             client.tcpNoDelay = true
+            client.soTimeout = HEADER_READ_TIMEOUT_MS
             val input = BufferedInputStream(client.getInputStream(), 16 * 1024)
-            val requestLine = readAsciiLine(input) ?: return
+            val out = client.getOutputStream()
+
+            val requestLine = try {
+                readAsciiLine(input)
+            } catch (_: IllegalArgumentException) {
+                sendTextResponse(out, 400, "text/plain", "Malformed request line")
+                return
+            } ?: return
+
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
 
             val method = parts[0].uppercase()
             val fullTarget = parts[1]
             var contentLength = 0
+            var authHeader: String? = null
+            var tokenHeader: String? = null
+            var headerCount = 0
+
             while (true) {
-                val line = readAsciiLine(input) ?: break
+                val line = try {
+                    readAsciiLine(input)
+                } catch (_: IllegalArgumentException) {
+                    sendTextResponse(out, 400, "text/plain", "Header too large")
+                    return
+                } ?: break
                 if (line.isEmpty()) break
+                headerCount++
+                if (headerCount > MAX_HEADERS) {
+                    sendTextResponse(out, 400, "text/plain", "Too many headers")
+                    return
+                }
                 val colonIdx = line.indexOf(':')
                 if (colonIdx > 0) {
                     val name = line.substring(0, colonIdx).trim()
-                    if (name.equals("Content-Length", ignoreCase = true)) {
-                        contentLength = line.substring(colonIdx + 1).trim().toIntOrNull() ?: 0
+                    val value = line.substring(colonIdx + 1).trim()
+                    when {
+                        name.equals("Content-Length", ignoreCase = true) -> {
+                            contentLength = value.toIntOrNull() ?: 0
+                        }
+                        name.equals("Authorization", ignoreCase = true) -> {
+                            authHeader = value
+                        }
+                        name.equals("X-Auth-Token", ignoreCase = true) -> {
+                            tokenHeader = value
+                        }
                     }
                 }
             }
 
             val path = fullTarget.substringBefore("?")
             val query = fullTarget.substringAfter("?", "")
-            val out = client.getOutputStream()
+            val queryParams = HttpQuery.parseQuery(query)
+
+            if (path == "/logo.png" || path == "/favicon.ico") {
+                serveLogoPng(out)
+                return
+            }
+
+            val currentState = controlCallback.getState()
+            if (currentState.authEnabled && currentState.authToken.isNotBlank()) {
+                val ok = AuthUtils.isAuthorized(
+                    expectedToken = currentState.authToken,
+                    authHeader = authHeader,
+                    tokenHeader = tokenHeader,
+                    queryToken = queryParams["token"]
+                )
+                if (!ok) {
+                    sendUnauthorized(out)
+                    return
+                }
+            }
 
             when (path) {
-                "/", "/index.html" -> sendTextResponse(out, 200, "text/html; charset=utf-8", controlCallback.dashboardHtml())
+                "/", "/index.html" -> sendTextResponse(
+                    out,
+                    200,
+                    "text/html; charset=utf-8",
+                    controlCallback.dashboardHtml()
+                )
                 "/video", "/mjpegfeed" -> {
                     handleResolutionQuery(query)
+                    client.soTimeout = 0
                     serveMjpegStream(out, scope)
                 }
                 "/h264" -> {
                     handleResolutionQuery(query)
+                    client.soTimeout = 0
                     serveH264Stream(out, scope)
                 }
                 "/shot.jpg", "/cam/1/frame.jpg" -> serveSnapshot(out)
-                "/audio.wav" -> serveAudioStream(out)
+                "/audio.wav" -> {
+                    client.soTimeout = 0
+                    serveAudioStream(out)
+                }
                 "/v1/status" -> serveJsonStatus(out)
-                "/v1/ctl" -> handleControlCommand(out, query)
+                "/v1/ctl" -> {
+                    if (method == "GET" || method == "POST") {
+                        handleControlCommand(out, queryParams)
+                    } else {
+                        sendTextResponse(out, 405, "text/plain", "Method Not Allowed")
+                    }
+                }
                 "/v1/bg_image" -> {
                     if (method != "POST" || contentLength <= 0 || contentLength > 10 * 1024 * 1024) {
                         sendTextResponse(out, 400, "text/plain", "Invalid image upload")
@@ -167,9 +268,14 @@ class StreamHttpServer(
         val buf = ByteArrayOutputStream(128)
         var b = input.read()
         if (b == -1) return null
+        var len = 0
         while (b != -1) {
             if (b == '\n'.code) break
             if (b != '\r'.code) {
+                len++
+                if (len > MAX_LINE_LENGTH) {
+                    throw IllegalArgumentException("Line exceeds $MAX_LINE_LENGTH bytes")
+                }
                 buf.write(b)
             }
             b = input.read()
@@ -200,6 +306,26 @@ class StreamHttpServer(
         }
     }
 
+    private fun serveLogoPng(out: OutputStream) {
+        val png = controlCallback.logoPngBytes()
+        if (png == null) {
+            sendTextResponse(out, 404, "text/plain", "404 Not Found")
+            return
+        }
+        val header = buildString {
+            append("HTTP/1.1 200 OK\r\n")
+            append("Content-Type: image/png\r\n")
+            append("Content-Length: ${png.size}\r\n")
+            append("Cache-Control: public, max-age=86400\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("Referrer-Policy: no-referrer\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(png)
+        out.flush()
+    }
+
     private suspend fun serveMjpegStream(out: OutputStream, scope: CoroutineScope) {
         val count = videoClientCount.incrementAndGet()
         onClientCountChanged(count, audioClientCount.get())
@@ -210,7 +336,8 @@ class StreamHttpServer(
                 append("Cache-Control: no-store, no-cache, must-revalidate, pre-check=0, post-check=0, max-age=0\r\n")
                 append("Pragma: no-cache\r\n")
                 append("Expires: -1\r\n")
-                append("Access-Control-Allow-Origin: *\r\n")
+                append("X-Content-Type-Options: nosniff\r\n")
+                append("Referrer-Policy: no-referrer\r\n")
                 append("Content-Type: multipart/x-mixed-replace; boundary=$BOUNDARY\r\n\r\n")
             }
             out.write(header.toByteArray(Charsets.US_ASCII))
@@ -252,10 +379,8 @@ class StreamHttpServer(
 
             val framesFlow = controlCallback.h264Frames()
             if (config == null || framesFlow == null) {
-                val msg = (controlCallback.getState().errorMessage ?: "H.264 stream unavailable").toByteArray()
-                out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: ${msg.size}\r\n\r\n".toByteArray())
-                out.write(msg)
-                out.flush()
+                val msg = controlCallback.getState().errorMessage ?: "H.264 stream unavailable"
+                sendTextResponse(out, 503, "text/plain", msg)
                 return
             }
 
@@ -263,7 +388,8 @@ class StreamHttpServer(
                 append("HTTP/1.1 200 OK\r\n")
                 append("Connection: close\r\n")
                 append("Cache-Control: no-cache\r\n")
-                append("Access-Control-Allow-Origin: *\r\n")
+                append("X-Content-Type-Options: nosniff\r\n")
+                append("Referrer-Policy: no-referrer\r\n")
                 append("Content-Type: video/h264\r\n\r\n")
             }
             out.write(header.toByteArray(Charsets.US_ASCII))
@@ -292,11 +418,7 @@ class StreamHttpServer(
     private fun serveSnapshot(out: OutputStream) {
         val frame = latestFrameFlow.value
         if (frame == null) {
-            val body = "No frame available yet".toByteArray()
-            val header = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: ${body.size}\r\n\r\n"
-            out.write(header.toByteArray(Charsets.US_ASCII))
-            out.write(body)
-            out.flush()
+            sendTextResponse(out, 503, "text/plain", "No frame available yet")
             return
         }
         val header = buildString {
@@ -304,7 +426,8 @@ class StreamHttpServer(
             append("Content-Type: image/jpeg\r\n")
             append("Content-Length: ${frame.size}\r\n")
             append("Cache-Control: no-cache\r\n")
-            append("Access-Control-Allow-Origin: *\r\n\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("Referrer-Policy: no-referrer\r\n\r\n")
         }
         out.write(header.toByteArray(Charsets.US_ASCII))
         out.write(frame)
@@ -314,10 +437,7 @@ class StreamHttpServer(
     private suspend fun serveAudioStream(out: OutputStream) {
         val state = controlCallback.getState()
         if (!state.micEnabled || !audioEngine.isRunning) {
-            val msg = "Microphone streaming is disabled".toByteArray()
-            out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: ${msg.size}\r\n\r\n".toByteArray())
-            out.write(msg)
-            out.flush()
+            sendTextResponse(out, 503, "text/plain", "Microphone streaming is disabled")
             return
         }
 
@@ -328,7 +448,8 @@ class StreamHttpServer(
                 append("HTTP/1.1 200 OK\r\n")
                 append("Content-Type: audio/wav\r\n")
                 append("Cache-Control: no-cache\r\n")
-                append("Access-Control-Allow-Origin: *\r\n\r\n")
+                append("X-Content-Type-Options: nosniff\r\n")
+                append("Referrer-Policy: no-referrer\r\n\r\n")
             }
             out.write(header.toByteArray(Charsets.US_ASCII))
             out.write(audioEngine.buildWavHeader())
@@ -350,8 +471,10 @@ class StreamHttpServer(
         val json = JSONObject().apply {
             put("app", "OpenDroidCam")
             put("streaming", s.isStreaming)
-            put("ip", s.ipAddress)
+            put("ip", if (s.usbOnlyMode) "127.0.0.1" else s.ipAddress)
             put("port", s.port)
+            put("usbOnly", s.usbOnlyMode)
+            put("authEnabled", s.authEnabled)
             put("resolution", s.resolution.label)
             put("width", s.resolution.width)
             put("height", s.resolution.height)
@@ -393,8 +516,7 @@ class StreamHttpServer(
         sendTextResponse(out, 200, "application/json", json.toString(2))
     }
 
-    private fun handleControlCommand(out: OutputStream, query: String) {
-        val params = HttpQuery.parseQuery(query)
+    private fun handleControlCommand(out: OutputStream, params: Map<String, String>) {
         val cmd = params["cmd"].orEmpty()
         if (cmd.isNotEmpty()) {
             controlCallback.onControlCommand(cmd, params)
@@ -402,18 +524,39 @@ class StreamHttpServer(
         serveJsonStatus(out)
     }
 
+    private fun sendUnauthorized(out: OutputStream) {
+        val body = "401 Unauthorized".toByteArray(Charsets.UTF_8)
+        val header = buildString {
+            append("HTTP/1.1 401 Unauthorized\r\n")
+            append("WWW-Authenticate: Basic realm=\"OpenDroidCam\"\r\n")
+            append("Content-Type: text/plain\r\n")
+            append("Content-Length: ${body.size}\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("X-Frame-Options: DENY\r\n")
+            append("Referrer-Policy: no-referrer\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
     private fun sendTextResponse(out: OutputStream, code: Int, contentType: String, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val statusText = when (code) {
             200 -> "OK"
             400 -> "Bad Request"
+            405 -> "Method Not Allowed"
+            503 -> "Service Unavailable"
             else -> "Not Found"
         }
         val header = buildString {
             append("HTTP/1.1 $code $statusText\r\n")
             append("Content-Type: $contentType\r\n")
             append("Content-Length: ${bytes.size}\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("X-Frame-Options: DENY\r\n")
+            append("Referrer-Policy: no-referrer\r\n")
             append("Connection: close\r\n\r\n")
         }
         out.write(header.toByteArray(Charsets.US_ASCII))
