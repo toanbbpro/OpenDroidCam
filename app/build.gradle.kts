@@ -13,11 +13,11 @@ val admobBannerId = (project.findProperty("ADMOB_BANNER_ID") as String?)
     ?: "ca-app-pub-3940256099942544/6300978111"
 
 android {
-    namespace = "com.opendroidcam.app"
+    namespace = "com.toanbb.opendroidcam"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.opendroidcam.app"
+        applicationId = "com.toanbb.opendroidcam"
         minSdk = 24
         targetSdk = 35
         versionCode = 5

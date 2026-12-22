@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenDroidCam</string>
+    <string name="app_name">Open Droid Cam</string>
     <string name="notification_channel_name">Phát camera trực tiếp</string>
     <string name="notification_channel_desc">Giữ OpenDroidCam phát nền ổn định</string>
     <string name="notification_live_title">OpenDroidCam đang phát</string>

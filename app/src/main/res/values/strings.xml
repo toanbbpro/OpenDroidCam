@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenDroidCam</string>
+    <string name="app_name">Open Droid Cam</string>
     <string name="notification_channel_name">Camera Streaming</string>
     <string name="notification_channel_desc">Keeps OpenDroidCam streaming active in the background</string>
     <string name="notification_live_title">OpenDroidCam Live</string>
