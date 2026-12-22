@@ -99,7 +99,7 @@
           <button data-i18n="btn_snap" onclick="window.open(withToken('/shot.jpg'),'_blank')">Snapshot</button>
         </div>
         <div class="row">
-          <label><span data-i18n="lbl_res">Res:</span>
+          <label for="selRes"><span data-i18n="lbl_res">Res:</span>
             <select id="selRes" onchange="ctl('resolution', this.value)">
               <option value="480p">480p</option>
               <option value="720p">720p</option>
@@ -107,7 +107,7 @@
               <option value="4K">4K UHD</option>
             </select>
           </label>
-          <label><span>FPS:</span>
+          <label for="selFps"><span>FPS:</span>
             <select id="selFps" onchange="ctl('fps', this.value)">
               <option value="15">15</option>
               <option value="24">24</option>
@@ -115,13 +115,13 @@
               <option value="60">60</option>
             </select>
           </label>
-          <label><span data-i18n="lbl_orient">Orient:</span>
+          <label for="selOrient"><span data-i18n="lbl_orient">Orient:</span>
             <select id="selOrient" onchange="ctl('orientation', this.value)">
               <option value="landscape" data-i18n="opt_land">Landscape</option>
               <option value="portrait" data-i18n="opt_port">Portrait</option>
             </select>
           </label>
-          <label><span>H.264:</span>
+          <label for="selBitrate"><span>H.264:</span>
             <select id="selBitrate" onchange="ctl('bitrate', this.value)">
               <option value="2">2 Mbps</option>
               <option value="4">4 Mbps</option>
@@ -132,7 +132,7 @@
           </label>
         </div>
         <div class="slider-row">
-          <label><span data-i18n="lbl_quality">JPEG Quality</span><span id="valQuality">80%</span></label>
+          <label for="rngQuality"><span data-i18n="lbl_quality">JPEG Quality</span><span id="valQuality">80%</span></label>
           <input id="rngQuality" type="range" min="30" max="98" step="1"
                  oninput="document.getElementById('valQuality').textContent=this.value+'%'"
                  onchange="ctl('quality', this.value)"/>
@@ -142,7 +142,7 @@
       <div class="card">
         <h3 data-i18n="card_optics">Optics &amp; Exposure</h3>
         <div class="row">
-          <label><span data-i18n="lbl_wb">White Balance:</span>
+          <label for="selWb"><span data-i18n="lbl_wb">White Balance:</span>
             <select id="selWb" onchange="ctl('wb', this.value)">
               <option value="auto" data-i18n="wb_auto">Auto</option>
               <option value="incandescent" data-i18n="wb_inc">Incandescent</option>
@@ -157,22 +157,22 @@
           <button id="btnStab" data-i18n="btn_stab" onclick="ctl('stabilization')">Stabilize</button>
         </div>
         <div class="slider-row">
-          <label><span data-i18n="lbl_zoom">Zoom</span><span id="valZoom">1.0x</span></label>
+          <label for="rngZoom"><span data-i18n="lbl_zoom">Zoom</span><span id="valZoom">1.0x</span></label>
           <input id="rngZoom" type="range" min="1" max="4" step="0.1"
                  oninput="document.getElementById('valZoom').textContent=Number(this.value).toFixed(1)+'x'"
                  onchange="ctl('zoom', this.value)"/>
         </div>
         <div class="slider-row">
-          <label><span data-i18n="lbl_exp">Exposure</span><span id="valExp">0</span></label>
+          <label for="rngExp"><span data-i18n="lbl_exp">Exposure</span><span id="valExp">0</span></label>
           <input id="rngExp" type="range" min="-6" max="6" step="1"
                  oninput="document.getElementById('valExp').textContent=this.value"
                  onchange="ctl('exposure', this.value)"/>
         </div>
         <div class="row">
-          <label><input id="chkAutoFocus" type="checkbox" checked onchange="onAutoFocusToggle(this.checked)"/> <span data-i18n="lbl_af">Auto Focus</span></label>
+          <label for="chkAutoFocus"><input id="chkAutoFocus" type="checkbox" checked onchange="onAutoFocusToggle(this.checked)"/> <span data-i18n="lbl_af">Auto Focus</span></label>
         </div>
         <div class="slider-row">
-          <label><span data-i18n="lbl_mf">Manual Focus</span><span id="valFocus">0.00</span></label>
+          <label for="rngFocus"><span data-i18n="lbl_mf">Manual Focus</span><span id="valFocus">0.00</span></label>
           <input id="rngFocus" type="range" min="0" max="1" step="0.02" disabled
                  oninput="document.getElementById('valFocus').textContent=Number(this.value).toFixed(2)"
                  onchange="ctl('focus', this.value)"/>
@@ -182,7 +182,7 @@
       <div class="card">
         <h3 data-i18n="card_bg">Virtual Background</h3>
         <div class="row">
-          <label><span data-i18n="lbl_mode">Mode:</span>
+          <label for="selBg"><span data-i18n="lbl_mode">Mode:</span>
             <select id="selBg" onchange="ctl('bg', this.value)">
               <option value="off" data-i18n="bg_off">Off</option>
               <option value="blur" data-i18n="bg_blur">Blur</option>
@@ -195,6 +195,7 @@
           </label>
         </div>
         <div class="row">
+          <label for="bgFileInput" data-i18n="lbl_bg_file">Image:</label>
           <input id="bgFileInput" type="file" accept="image/*" style="max-width:210px; font-size:12px;"/>
           <button data-i18n="btn_upload_bg" onclick="uploadBg()">Upload BG</button>
         </div>
@@ -244,7 +245,7 @@
         lbl_mf: 'Manual Focus', card_bg: 'Virtual Background', lbl_mode: 'Mode:',
         bg_off: 'Off', bg_blur: 'Blur', bg_green: 'Green Screen', bg_office: 'Office',
         bg_studio: 'Studio', bg_sunset: 'Sunset', bg_custom: 'Custom Photo',
-        btn_upload_bg: 'Upload BG', card_presets: 'Save / Restore Parameters',
+        lbl_bg_file: 'Image:', btn_upload_bg: 'Upload BG', card_presets: 'Save / Restore Parameters',
         slot1: 'Slot 1:', slot2: 'Slot 2:', slot3: 'Slot 3:',
         btn_save: 'Save', btn_load: 'Load', btn_reset: 'Reset to Defaults',
         h264_lbl: 'H.264 Ultra-Low Latency:', obs_hint: 'uncheck Local File -> Input:',
@@ -262,7 +263,7 @@
         lbl_mf: 'Lấy nét tay', card_bg: 'Nền ảo & Tách nền', lbl_mode: 'Chế độ:',
         bg_off: 'Tắt', bg_blur: 'Làm mờ', bg_green: 'Phông xanh', bg_office: 'Văn phòng',
         bg_studio: 'Studio', bg_sunset: 'Hoàng hôn', bg_custom: 'Ảnh tùy chọn',
-        btn_upload_bg: 'Tải ảnh nền', card_presets: 'Lưu / Khôi phục thông số',
+        lbl_bg_file: 'Ảnh:', btn_upload_bg: 'Tải ảnh nền', card_presets: 'Lưu / Khôi phục thông số',
         slot1: 'Khe 1:', slot2: 'Khe 2:', slot3: 'Khe 3:',
         btn_save: 'Lưu', btn_load: 'Tải', btn_reset: 'Khôi phục mặc định',
         h264_lbl: 'H.264 độ trễ cực thấp:', obs_hint: 'bỏ chọn Local File -> Input:',
