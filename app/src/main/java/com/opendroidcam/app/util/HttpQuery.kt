@@ -10,9 +10,13 @@ object HttpQuery {
             if (idx <= 0) {
                 null
             } else {
-                val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
-                val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
-                k to v
+                try {
+                    val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+                    val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                    k to v
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
             }
         }.toMap()
     }

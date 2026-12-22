@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.google.android.gms.ads.MobileAds
+import com.opendroidcam.app.BuildConfig
 import com.opendroidcam.app.model.AppLanguage
 import com.opendroidcam.app.model.StreamState
 import com.opendroidcam.app.service.StreamingService
@@ -91,7 +92,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         runCatching { MobileAds.initialize(this) {} }
-        autostartPending = intent?.getBooleanExtra("autostart", false) == true
+        autostartPending = BuildConfig.DEBUG && intent?.getBooleanExtra("autostart", false) == true
         hasPermissions = checkAllPermissions()
 
         val serviceIntent = Intent(this, StreamingService::class.java)
@@ -137,7 +138,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("autostart", false)) {
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("autostart", false)) {
             autostartPending = true
             maybeAutostart()
         }

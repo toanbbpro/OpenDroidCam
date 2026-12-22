@@ -96,6 +96,38 @@ struct PhoneStatus {
     bg_mode: String,
 }
 
+const MAX_WIDTH: u32 = 7680;
+const MAX_HEIGHT: u32 = 4320;
+
+fn build_http_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().redirects(0).build()
+}
+
+fn validate_host(host: &str) -> Result<String, String> {
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return Err("Host cannot be empty".to_string());
+    }
+    if trimmed.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '@' | '/' | '?' | '#' | '\\')
+    }) {
+        return Err(format!("Invalid host: {trimmed}"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_token(token: Option<&str>) -> Result<Option<String>, String> {
+    let Some(t) = token else {
+        return Ok(None);
+    };
+    if t.chars().any(|c| c == '\r' || c == '\n' || c.is_control()) {
+        return Err("Token must not contain control characters".to_string());
+    }
+    Ok(Some(t.to_string()))
+}
+
 fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for b in input.as_bytes() {
@@ -113,8 +145,13 @@ fn build_base_url(host: &str, port: u16) -> String {
     format!("http://{host}:{port}")
 }
 
-fn http_get(url: &str, token: Option<&str>, timeout_secs: u64) -> Result<ureq::Response, ureq::Error> {
-    let mut req = ureq::get(url).timeout(Duration::from_secs(timeout_secs));
+fn http_get(
+    agent: &ureq::Agent,
+    url: &str,
+    token: Option<&str>,
+    timeout_secs: u64,
+) -> Result<ureq::Response, ureq::Error> {
+    let mut req = agent.get(url).timeout(Duration::from_secs(timeout_secs));
     if let Some(t) = token {
         if !t.is_empty() {
             req = req.set("X-Auth-Token", t);
@@ -175,7 +212,7 @@ fn resolve_host(args: &Args) -> Result<String, String> {
         return Ok("127.0.0.1".to_string());
     }
     if let Some(ip) = &args.ip {
-        return Ok(ip.trim().to_string());
+        return validate_host(ip);
     }
     if detect_usb_device() {
         match args.lang {
@@ -204,7 +241,7 @@ fn resolve_host(args: &Args) -> Result<String, String> {
             ClientLang::En => "No IP address provided".to_string(),
         });
     }
-    Ok(trimmed.to_string())
+    validate_host(trimmed)
 }
 
 fn decode_jpeg_rgb(jpeg: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
@@ -242,11 +279,18 @@ fn ensure_vcam(
     Ok(())
 }
 
-fn upload_bg_image(base_url: &str, path: &PathBuf, token: Option<&str>, lang: ClientLang) -> Result<(), String> {
+fn upload_bg_image(
+    agent: &ureq::Agent,
+    base_url: &str,
+    path: &PathBuf,
+    token: Option<&str>,
+    lang: ClientLang,
+) -> Result<(), String> {
     let bytes = fs::read(path)
         .map_err(|e| format!("Failed to read background image {}: {e}", path.display()))?;
     let url = format!("{base_url}/v1/bg_image");
-    let mut req = ureq::post(&url)
+    let mut req = agent
+        .post(&url)
         .timeout(Duration::from_secs(10))
         .set("Content-Type", "application/octet-stream");
     if let Some(t) = token {
@@ -264,6 +308,7 @@ fn upload_bg_image(base_url: &str, path: &PathBuf, token: Option<&str>, lang: Cl
 }
 
 fn stream_mjpeg(
+    agent: &ureq::Agent,
     base_url: &str,
     fps: f64,
     backend: BackendChoice,
@@ -274,7 +319,7 @@ fn stream_mjpeg(
     chroma_bg: &mut Option<ChromaBackground>,
 ) -> Result<(), String> {
     let url = format!("{base_url}/video");
-    let resp = http_get(&url, token, 10).map_err(|e| format_ureq_err(e, lang))?;
+    let resp = http_get(agent, &url, token, 10).map_err(|e| format_ureq_err(e, lang))?;
 
     let mut reader = MjpegReader::new(resp.into_reader());
     let mut frame_count: u64 = 0;
@@ -327,16 +372,24 @@ fn stream_h264_ffmpeg(
     vcam: &mut Option<VirtualCamOutput>,
     chroma_bg: &mut Option<ChromaBackground>,
 ) -> Result<(), String> {
-    let url = match token {
-        Some(t) if !t.is_empty() => format!("{base_url}/h264?token={}", percent_encode(t)),
-        _ => format!("{base_url}/h264"),
-    };
-    let mut child = Command::new("ffmpeg")
+    if width < 16 || height < 16 || width > MAX_WIDTH || height > MAX_HEIGHT {
+        return Err(format!("Unsupported H.264 stream dimensions: {width}x{height}"));
+    }
+    let frame_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(3))
+        .ok_or_else(|| "Frame buffer size overflow".to_string())?;
+
+    let url = format!("{base_url}/h264");
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-fflags", "nobuffer", "-flags", "low_delay"]);
+    if let Some(t) = token {
+        if !t.is_empty() {
+            cmd.args(["-headers", &format!("X-Auth-Token: {t}\r\n")]);
+        }
+    }
+    let mut child = cmd
         .args([
-            "-fflags",
-            "nobuffer",
-            "-flags",
-            "low_delay",
             "-f",
             "h264",
             "-i",
@@ -358,7 +411,6 @@ fn stream_h264_ffmpeg(
         .ok_or_else(|| "Missing ffmpeg stdout".to_string())?;
 
     ensure_vcam(vcam, width, height, fps, backend, lang)?;
-    let frame_len = (width as usize) * (height as usize) * 3;
     let mut buf = vec![0u8; frame_len];
     let mut frame_count: u64 = 0;
     let mut last_log = Instant::now();
@@ -395,7 +447,15 @@ fn stream_h264_ffmpeg(
 
 fn main() {
     let args = Args::parse();
-    let token = args.token.as_deref();
+    let token_owned = match validate_token(args.token.as_deref()) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    };
+    let token = token_owned.as_deref();
+    let agent = build_http_agent();
 
     let mut chroma_bg = match &args.chroma_bg {
         Some(path) => match ChromaBackground::load(path) {
@@ -425,19 +485,19 @@ fn main() {
 
     if let Some(res) = &args.resolution {
         let ctl_url = format!("{base_url}/v1/ctl?cmd=resolution&value={}", percent_encode(res));
-        let _ = http_get(&ctl_url, token, 3);
+        let _ = http_get(&agent, &ctl_url, token, 3);
     }
 
     if let Some(bg_path) = &args.bg_image {
-        if let Err(e) = upload_bg_image(&base_url, bg_path, token, args.lang) {
+        if let Err(e) = upload_bg_image(&agent, &base_url, bg_path, token, args.lang) {
             eprintln!("Warning: {e}");
         }
     } else if chroma_bg.is_some() {
         let ctl_url = format!("{base_url}/v1/ctl?cmd=bg&value=green");
-        let _ = http_get(&ctl_url, token, 3);
+        let _ = http_get(&agent, &ctl_url, token, 3);
     } else if let Some(bg_mode) = &args.bg {
         let ctl_url = format!("{base_url}/v1/ctl?cmd=bg&value={}", percent_encode(bg_mode));
-        let _ = http_get(&ctl_url, token, 3);
+        let _ = http_get(&agent, &ctl_url, token, 3);
     }
 
     match args.lang {
@@ -447,7 +507,7 @@ fn main() {
     let mut vcam: Option<VirtualCamOutput> = None;
 
     while running.load(Ordering::Relaxed) {
-        let status: Option<PhoneStatus> = match http_get(&format!("{base_url}/v1/status"), token, 3) {
+        let status: Option<PhoneStatus> = match http_get(&agent, &format!("{base_url}/v1/status"), token, 3) {
             Ok(resp) => resp.into_json().ok(),
             Err(e) => {
                 if matches!(e, ureq::Error::Status(401, _)) {
@@ -492,6 +552,7 @@ fn main() {
             )
         } else {
             stream_mjpeg(
+                &agent,
                 &base_url,
                 args.fps,
                 args.backend,
@@ -523,7 +584,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_base_url, percent_encode};
+    use super::{build_base_url, percent_encode, validate_host, validate_token};
 
     #[test]
     fn builds_expected_base_url() {
@@ -535,5 +596,19 @@ mod tests {
     fn percent_encodes_query_special_chars() {
         assert_eq!(percent_encode("abc123-_."), "abc123-_.");
         assert_eq!(percent_encode("a&b=c #1"), "a%26b%3Dc%20%231");
+    }
+
+    #[test]
+    fn validates_hosts_and_tokens() {
+        assert_eq!(validate_host("192.168.1.50").unwrap(), "192.168.1.50");
+        assert_eq!(validate_host("phone.local").unwrap(), "phone.local");
+        assert!(validate_host("").is_err());
+        assert!(validate_host("evil.com@127.0.0.1").is_err());
+        assert!(validate_host("127.0.0.1/path").is_err());
+        assert!(validate_host("127.0.0.1:4747?x=1").is_err());
+        assert!(validate_host("bad host").is_err());
+
+        assert!(validate_token(Some("123456")).is_ok());
+        assert!(validate_token(Some("bad\r\nHeader: x")).is_err());
     }
 }

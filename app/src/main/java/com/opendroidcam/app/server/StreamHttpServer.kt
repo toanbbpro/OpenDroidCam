@@ -5,6 +5,7 @@ import com.opendroidcam.app.audio.AudioCaptureEngine
 import com.opendroidcam.app.encoder.EncodedFrame
 import com.opendroidcam.app.model.StreamState
 import com.opendroidcam.app.model.VideoResolution
+import com.opendroidcam.app.util.AuthRateLimiter
 import com.opendroidcam.app.util.AuthUtils
 import com.opendroidcam.app.util.HttpQuery
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -62,6 +64,7 @@ class StreamHttpServer(
     private val videoClientCount = AtomicInteger(0)
     private val h264ClientCount = AtomicInteger(0)
     private val audioClientCount = AtomicInteger(0)
+    private val authRateLimiter = AuthRateLimiter()
 
     @Volatile
     var isRunning: Boolean = false
@@ -85,30 +88,34 @@ class StreamHttpServer(
                 isRunning = true
                 Log.i(TAG, "HTTP Server listening on ${bindAddr.hostString}:$port")
 
-                while (isActive && isRunning) {
-                    val client = server.accept()
-                    val currentCount = activeConnections.incrementAndGet()
-                    if (currentCount > MAX_CONCURRENT_CLIENTS) {
-                        activeConnections.decrementAndGet()
-                        launch(Dispatchers.IO) {
-                            runCatching {
-                                client.use { sock ->
-                                    sendTextResponse(
-                                        sock.getOutputStream(),
-                                        503,
-                                        "text/plain",
-                                        "Too many concurrent connections"
-                                    )
+                supervisorScope {
+                    while (isActive && isRunning) {
+                        val client = server.accept()
+                        val currentCount = activeConnections.incrementAndGet()
+                        if (currentCount > MAX_CONCURRENT_CLIENTS) {
+                            activeConnections.decrementAndGet()
+                            launch(Dispatchers.IO) {
+                                runCatching {
+                                    client.use { sock ->
+                                        sendTextResponse(
+                                            sock.getOutputStream(),
+                                            503,
+                                            "text/plain",
+                                            "Too many concurrent connections"
+                                        )
+                                    }
                                 }
                             }
+                            continue
                         }
-                        continue
-                    }
-                    launch(Dispatchers.IO) {
-                        try {
-                            handleClient(client, this)
-                        } finally {
-                            activeConnections.decrementAndGet()
+                        launch(Dispatchers.IO) {
+                            try {
+                                handleClient(client, this)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Client handler error", e)
+                            } finally {
+                                activeConnections.decrementAndGet()
+                            }
                         }
                     }
                 }
@@ -135,6 +142,7 @@ class StreamHttpServer(
         videoClientCount.set(0)
         h264ClientCount.set(0)
         audioClientCount.set(0)
+        authRateLimiter.clear()
         onClientCountChanged(0, 0)
         controlCallback.onH264ClientCountChanged(0)
     }
@@ -161,6 +169,9 @@ class StreamHttpServer(
             var contentLength = 0
             var authHeader: String? = null
             var tokenHeader: String? = null
+            var hostHeader: String? = null
+            var originHeader: String? = null
+            var secFetchSiteHeader: String? = null
             var headerCount = 0
 
             while (true) {
@@ -190,6 +201,15 @@ class StreamHttpServer(
                         name.equals("X-Auth-Token", ignoreCase = true) -> {
                             tokenHeader = value
                         }
+                        name.equals("Host", ignoreCase = true) -> {
+                            hostHeader = value
+                        }
+                        name.equals("Origin", ignoreCase = true) -> {
+                            originHeader = value
+                        }
+                        name.equals("Sec-Fetch-Site", ignoreCase = true) -> {
+                            secFetchSiteHeader = value
+                        }
                     }
                 }
             }
@@ -203,8 +223,25 @@ class StreamHttpServer(
                 return
             }
 
+            if (AuthUtils.isCrossSiteRequest(secFetchSiteHeader, originHeader, hostHeader)) {
+                sendTextResponse(out, 403, "text/plain", "Cross-site request blocked")
+                return
+            }
+
+            val clientIp = client.inetAddress?.hostAddress ?: "unknown"
             val currentState = controlCallback.getState()
             if (currentState.authEnabled && currentState.authToken.isNotBlank()) {
+                val retryAfter = authRateLimiter.retryAfterSeconds(clientIp)
+                if (retryAfter > 0L) {
+                    sendTextResponse(
+                        out,
+                        429,
+                        "text/plain",
+                        "Too many failed authentication attempts",
+                        mapOf("Retry-After" to retryAfter.toString())
+                    )
+                    return
+                }
                 val ok = AuthUtils.isAuthorized(
                     expectedToken = currentState.authToken,
                     authHeader = authHeader,
@@ -212,9 +249,21 @@ class StreamHttpServer(
                     queryToken = queryParams["token"]
                 )
                 if (!ok) {
-                    sendUnauthorized(out)
+                    val lockedSeconds = authRateLimiter.recordFailure(clientIp)
+                    if (lockedSeconds > 0L) {
+                        sendTextResponse(
+                            out,
+                            429,
+                            "text/plain",
+                            "Too many failed authentication attempts",
+                            mapOf("Retry-After" to lockedSeconds.toString())
+                        )
+                    } else {
+                        sendUnauthorized(out)
+                    }
                     return
                 }
+                authRateLimiter.recordSuccess(clientIp)
             }
 
             when (path) {
@@ -541,12 +590,20 @@ class StreamHttpServer(
         out.flush()
     }
 
-    private fun sendTextResponse(out: OutputStream, code: Int, contentType: String, body: String) {
+    private fun sendTextResponse(
+        out: OutputStream,
+        code: Int,
+        contentType: String,
+        body: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val statusText = when (code) {
             200 -> "OK"
             400 -> "Bad Request"
+            403 -> "Forbidden"
             405 -> "Method Not Allowed"
+            429 -> "Too Many Requests"
             503 -> "Service Unavailable"
             else -> "Not Found"
         }
@@ -554,6 +611,9 @@ class StreamHttpServer(
             append("HTTP/1.1 $code $statusText\r\n")
             append("Content-Type: $contentType\r\n")
             append("Content-Length: ${bytes.size}\r\n")
+            extraHeaders.forEach { (k, v) ->
+                append("$k: $v\r\n")
+            }
             append("X-Content-Type-Options: nosniff\r\n")
             append("X-Frame-Options: DENY\r\n")
             append("Referrer-Policy: no-referrer\r\n")

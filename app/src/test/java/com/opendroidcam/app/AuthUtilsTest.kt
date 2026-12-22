@@ -1,5 +1,6 @@
 package com.opendroidcam.app
 
+import com.opendroidcam.app.util.AuthRateLimiter
 import com.opendroidcam.app.util.AuthUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,5 +40,44 @@ class AuthUtilsTest {
         assertFalse(AuthUtils.isAuthorized(pin, null, "000000", null))
         assertFalse(AuthUtils.isAuthorized(pin, "Basic dXNlcjowMDAwMDA=", null, null))
         assertFalse(AuthUtils.isAuthorized(pin, null, null, null))
+    }
+
+    @Test
+    fun isCrossSiteRequestBlocksCrossSiteAndMismatchedOrigin() {
+        assertTrue(AuthUtils.isCrossSiteRequest("cross-site", null, "127.0.0.1:4747"))
+        assertTrue(AuthUtils.isCrossSiteRequest(null, "https://evil.example", "127.0.0.1:4747"))
+        assertTrue(AuthUtils.isCrossSiteRequest(null, "null", "127.0.0.1:4747"))
+
+        assertFalse(AuthUtils.isCrossSiteRequest("same-origin", "http://127.0.0.1:4747", "127.0.0.1:4747"))
+        assertFalse(AuthUtils.isCrossSiteRequest(null, "http://192.168.1.50:4747", "192.168.1.50:4747"))
+        assertFalse(AuthUtils.isCrossSiteRequest(null, null, "127.0.0.1:4747"))
+    }
+
+    @Test
+    fun rateLimiterLocksAfterMaxFailuresAndExpiresOrClears() {
+        var now = 1_000L
+        val limiter = AuthRateLimiter(maxFailures = 5, lockDurationMs = 60_000L, maxTrackedIps = 3) { now }
+
+        repeat(4) {
+            assertEquals(0L, limiter.recordFailure("10.0.0.1"))
+        }
+        assertTrue(limiter.recordFailure("10.0.0.1") > 0L)
+        assertTrue(limiter.retryAfterSeconds("10.0.0.1") > 0L)
+
+        // Advance past lockout window
+        now += 61_000L
+        assertEquals(0L, limiter.retryAfterSeconds("10.0.0.1"))
+
+        // Success clears failures
+        limiter.recordFailure("10.0.0.2")
+        limiter.recordSuccess("10.0.0.2")
+        assertEquals(0L, limiter.retryAfterSeconds("10.0.0.2"))
+
+        // Bounded map size
+        limiter.recordFailure("10.0.0.10")
+        limiter.recordFailure("10.0.0.11")
+        limiter.recordFailure("10.0.0.12")
+        limiter.recordFailure("10.0.0.13")
+        assertTrue(limiter.trackedCount() <= 3)
     }
 }

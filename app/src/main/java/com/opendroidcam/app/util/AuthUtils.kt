@@ -3,6 +3,98 @@ package com.opendroidcam.app.util
 import java.security.MessageDigest
 import java.security.SecureRandom
 
+class AuthRateLimiter(
+    private val maxFailures: Int = 5,
+    private val lockDurationMs: Long = 60_000L,
+    private val maxTrackedIps: Int = 256,
+    private val clock: () -> Long = System::currentTimeMillis
+) {
+    private data class Entry(
+        var failures: Int = 0,
+        var lockedUntilMs: Long = 0L,
+        var lastSeenMs: Long = 0L
+    )
+
+    private val entries = LinkedHashMap<String, Entry>()
+
+    @Synchronized
+    fun retryAfterSeconds(ip: String): Long {
+        val now = clock()
+        val entry = entries[ip] ?: return 0L
+        if (entry.lockedUntilMs <= now) {
+            if (entry.lockedUntilMs > 0L) {
+                entries.remove(ip)
+            }
+            return 0L
+        }
+        return ((entry.lockedUntilMs - now) + 999L) / 1000L
+    }
+
+    @Synchronized
+    fun recordFailure(ip: String): Long {
+        val now = clock()
+        val entry = entries[ip]
+        if (entry == null) {
+            evictIfNeeded(now)
+            val created = Entry(failures = 1, lockedUntilMs = 0L, lastSeenMs = now)
+            if (created.failures >= maxFailures) {
+                created.lockedUntilMs = now + lockDurationMs
+            }
+            entries[ip] = created
+            return if (created.lockedUntilMs > now) {
+                ((created.lockedUntilMs - now) + 999L) / 1000L
+            } else {
+                0L
+            }
+        }
+
+        if (entry.lockedUntilMs > now) {
+            entry.lastSeenMs = now
+            return ((entry.lockedUntilMs - now) + 999L) / 1000L
+        }
+
+        if (entry.lockedUntilMs > 0L) {
+            entry.failures = 0
+            entry.lockedUntilMs = 0L
+        }
+        entry.failures++
+        entry.lastSeenMs = now
+        if (entry.failures >= maxFailures) {
+            entry.lockedUntilMs = now + lockDurationMs
+            return ((entry.lockedUntilMs - now) + 999L) / 1000L
+        }
+        return 0L
+    }
+
+    @Synchronized
+    fun recordSuccess(ip: String) {
+        entries.remove(ip)
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    @Synchronized
+    internal fun trackedCount(): Int = entries.size
+
+    private fun evictIfNeeded(now: Long) {
+        if (entries.size < maxTrackedIps) return
+        val iter = entries.entries.iterator()
+        while (iter.hasNext()) {
+            val e = iter.next().value
+            if (e.lockedUntilMs in 1..now) {
+                iter.remove()
+            }
+        }
+        while (entries.size >= maxTrackedIps) {
+            val oldestKey = entries.entries.minByOrNull { it.value.lastSeenMs }?.key ?: break
+            entries.remove(oldestKey)
+        }
+    }
+}
+
 object AuthUtils {
     private val secureRandom = SecureRandom()
     private const val BASE64_ALPHABET =
@@ -17,6 +109,34 @@ object AuthUtils {
         val bytesA = a.toByteArray(Charsets.UTF_8)
         val bytesB = b.toByteArray(Charsets.UTF_8)
         return MessageDigest.isEqual(bytesA, bytesB)
+    }
+
+    fun isCrossSiteRequest(
+        secFetchSite: String?,
+        originHeader: String?,
+        hostHeader: String?
+    ): Boolean {
+        val fetchSite = secFetchSite?.trim()
+        if (!fetchSite.isNullOrEmpty() && fetchSite.equals("cross-site", ignoreCase = true)) {
+            return true
+        }
+        val origin = originHeader?.trim()
+        if (!origin.isNullOrEmpty()) {
+            if (origin.equals("null", ignoreCase = true)) {
+                return true
+            }
+            val schemeEnd = origin.indexOf("://")
+            val authority = if (schemeEnd >= 0) {
+                origin.substring(schemeEnd + 3).substringBefore('/').substringBefore('?').substringBefore('#')
+            } else {
+                origin.substringBefore('/').substringBefore('?').substringBefore('#')
+            }
+            val host = hostHeader?.trim()
+            if (!host.isNullOrEmpty() && !authority.equals(host, ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
     }
 
     fun isAuthorized(

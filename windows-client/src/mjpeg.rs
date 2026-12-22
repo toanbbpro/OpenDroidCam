@@ -1,45 +1,92 @@
 use std::io::{self, BufRead, Read};
 
+const MAX_HEADER_LINE_BYTES: usize = 4096;
+const MAX_HEADER_LINES: usize = 32;
+const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
+
 /// Reads individual JPEG frames from an HTTP `multipart/x-mixed-replace` MJPEG stream.
 pub struct MjpegReader<R: Read> {
     reader: io::BufReader<R>,
-    line_buf: String,
+    line_buf: Vec<u8>,
 }
 
 impl<R: Read> MjpegReader<R> {
     pub fn new(inner: R) -> Self {
         Self {
             reader: io::BufReader::with_capacity(64 * 1024, inner),
-            line_buf: String::with_capacity(128),
+            line_buf: Vec::with_capacity(128),
         }
+    }
+
+    fn read_bounded_line(&mut self, max_len: usize) -> io::Result<Option<String>> {
+        self.line_buf.clear();
+        loop {
+            let available = self.reader.fill_buf()?;
+            if available.is_empty() {
+                if self.line_buf.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+                let to_take = pos + 1;
+                if self.line_buf.len() + to_take > max_len {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "MJPEG header line exceeds limit",
+                    ));
+                }
+                self.line_buf.extend_from_slice(&available[..to_take]);
+                self.reader.consume(to_take);
+                break;
+            }
+            let chunk_len = available.len();
+            if self.line_buf.len() + chunk_len > max_len {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "MJPEG header line exceeds limit",
+                ));
+            }
+            self.line_buf.extend_from_slice(available);
+            self.reader.consume(chunk_len);
+        }
+
+        let s = String::from_utf8_lossy(&self.line_buf).into_owned();
+        Ok(Some(s))
     }
 
     pub fn next_frame(&mut self) -> io::Result<Option<Vec<u8>>> {
         let mut content_length: Option<usize> = None;
+        let mut header_count: usize = 0;
 
         // Read multipart headers until blank line
         loop {
-            self.line_buf.clear();
-            let n = self.reader.read_line(&mut self.line_buf)?;
-            if n == 0 {
+            let Some(line) = self.read_bounded_line(MAX_HEADER_LINE_BYTES)? else {
                 return Ok(None);
-            }
-            let trimmed = self.line_buf.trim();
+            };
+            let trimmed = line.trim();
             if trimmed.is_empty() {
                 if content_length.is_some() {
                     break;
                 }
                 continue;
             }
-            if let Some(rest) = trimmed.strip_prefix("Content-Length:") {
-                content_length = rest.trim().parse::<usize>().ok();
-            } else if let Some(rest) = trimmed.strip_prefix("content-length:") {
-                content_length = rest.trim().parse::<usize>().ok();
+            header_count += 1;
+            if header_count > MAX_HEADER_LINES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "too many MJPEG header lines",
+                ));
+            }
+            if let Some((name, val)) = trimmed.split_once(':') {
+                if name.trim().eq_ignore_ascii_case("Content-Length") {
+                    content_length = val.trim().parse::<usize>().ok();
+                }
             }
         }
 
         if let Some(len) = content_length {
-            if len == 0 || len > 32 * 1024 * 1024 {
+            if len == 0 || len > MAX_FRAME_BYTES {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("invalid MJPEG frame length: {len}"),
@@ -88,5 +135,12 @@ mod tests {
         assert_eq!(reader.next_frame().unwrap(), Some(f1));
         assert_eq!(reader.next_frame().unwrap(), Some(f2));
         assert_eq!(reader.next_frame().unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_oversized_header_line() {
+        let huge = vec![b'A'; 5000];
+        let mut reader = MjpegReader::new(Cursor::new(huge));
+        assert!(reader.next_frame().is_err());
     }
 }

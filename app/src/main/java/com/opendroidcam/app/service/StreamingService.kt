@@ -638,7 +638,12 @@ class StreamingService : LifecycleService(), ServerControlCallback {
         } else {
             old.selectedCameraId
         }
-        val next = old.withPersisted(preset.copy(cameraId = validCam))
+        val next = old.withPersisted(preset.copy(cameraId = validCam)).copy(
+            authEnabled = old.authEnabled,
+            authToken = old.authToken,
+            usbOnlyMode = old.usbOnlyMode,
+            language = old.language
+        )
         _state.value = next
         cameraController.targetFps = next.targetFps
         cameraController.jpegQuality = next.jpegQuality
@@ -673,6 +678,10 @@ class StreamingService : LifecycleService(), ServerControlCallback {
             activeVideoClients = old.activeVideoClients,
             activeH264Clients = old.activeH264Clients,
             activeAudioClients = old.activeAudioClients,
+            authEnabled = old.authEnabled,
+            authToken = old.authToken,
+            usbOnlyMode = old.usbOnlyMode,
+            language = old.language,
             batteryPercent = old.batteryPercent,
             hasCustomBackground = cameraController.hasCustomBackground(),
             presetSlots = settingsStore.presetFlags()

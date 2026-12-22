@@ -2,7 +2,7 @@
   <img src="docs/logo.png" alt="OpenDroidCam Logo" width="128"/>
 </p>
 
-# OpenDroidCam (v1.0.2)
+# OpenDroidCam (v1.0.3)
 
 Open-source Android camera & microphone streaming app + Windows Virtual Webcam client inspired by **DroidCam OBS** (`com.dev47apps.obsdroidcam`). Turn your Android phone into an ultra-low-latency Wi-Fi or USB webcam for OBS Studio, Zoom, Google Meet, Discord, VLC, FFplay, OpenCV, and web browsers.
 
@@ -13,10 +13,12 @@ Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENS
 - **English & Vietnamese Localization (v1.0.2)**:
   - Native Android support for `System`, `English`, and `Tiếng Việt` with instant in-app switcher
   - Bilingual Web Dashboard (`EN | VI`) and Windows CLI (`--lang en|vi`)
-- **Security & Network Hardening (v1.0.2)**:
-  - Optional **6-digit PIN / Token Authentication** (`X-Auth-Token`, HTTP `Basic`, `Bearer`, or `?token=`)
+- **Security & Network Hardening (v1.0.2 / v1.0.3)**:
+  - Optional **6-digit PIN / Token Authentication** (`X-Auth-Token`, HTTP `Basic`, `Bearer`, or `?token=`) with **per-IP brute-force rate limiting** (`429 Too Many Requests` + `Retry-After`)
   - **USB-Only Mode** (binds server strictly to `127.0.0.1` so Wi-Fi peers cannot connect)
-  - Hardened HTTP server: removed wildcard CORS (`Access-Control-Allow-Origin: *`), added `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, connection cap (`16`), header/line size limits, socket read timeouts, image-bomb bounds validation, and `allowBackup="false"`
+  - Hardened HTTP server: removed wildcard CORS (`Access-Control-Allow-Origin: *`), blocked cross-site requests (`Sec-Fetch-Site` / `Origin` check → `403 Forbidden`), added `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, connection cap (`16`), header/line size limits, socket read timeouts, `supervisorScope` + malformed-query handling, image-bomb bounds validation, debug-only `autostart` intent, and `allowBackup="false"`
+  - Security settings (PIN, USB-Only mode, language) are preserved across `preset_load` and `reset`
+  - Rust client disables HTTP redirects (prevents `X-Auth-Token` leak), bounds MJPEG header lines and H.264 buffer dimensions, validates host/token inputs, and passes H.264 token via `-headers`
 - **AI Background Removal & Virtual Backgrounds**:
   - On-device **Google ML Kit Selfie Segmentation** (`STREAM_MODE`) for real-time person cutout
   - Modes: `Off`, `Blur`, `Green` (chroma key), `Office`, `Studio`, `Sunset`, and `Custom` (pick from phone gallery or upload via `POST /v1/bg_image`)
@@ -32,7 +34,7 @@ Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENS
 Located in `windows-client/` (`opendroidcam-client`). Turns any OpenDroidCam stream into a native Windows Virtual Webcam without needing OBS Studio open.
 
 ### Install / Build
-- Download `OpenDroidCam-Client-v1.0.2-x64.msi` and `OpenDroidCam-v1.0.2-android.apk` from [GitHub Releases](https://github.com/toanbbpro/OpenDroidCam/releases).
+- Download `OpenDroidCam-Client-v1.0.3-x64.msi` and `OpenDroidCam-v1.0.3-android.apk` from [GitHub Releases](https://github.com/toanbbpro/OpenDroidCam/releases).
 - Or build from source:
   ```bash
   cd windows-client

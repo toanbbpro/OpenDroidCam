@@ -31,4 +31,11 @@ class HttpQueryTest {
         assertFalse(HttpQuery.parseToggle(null, true))
         assertTrue(HttpQuery.parseToggle("toggle", false))
     }
+
+    @Test
+    fun parseQuerySkipsMalformedPercentEncoding() {
+        val result = HttpQuery.parseQuery("bad=%ZZ&good=ok")
+        assertEquals("ok", result["good"])
+        assertEquals(1, result.size)
+    }
 }
