@@ -45,13 +45,13 @@ jobs:
             echo "ANDROID_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
           fi
 
-      - name: Run Android unit tests and build release APK & AAB
+      - name: Run Android unit tests and build release APK
         env:
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleRelease :app:bundleRelease
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease
 
       - name: Prepare Android release artifacts
         shell: bash
@@ -63,9 +63,8 @@ jobs:
           fi
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/OpenDroidCam-v${VERSION}-android.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "dist/OpenDroidCam-v${VERSION}-android.aab"
 
-      - name: Upload Android APK & AAB artifacts
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-artifacts

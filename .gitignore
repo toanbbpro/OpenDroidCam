@@ -6,4 +6,9 @@ local.properties
 *.iml
 .kotlin/
 *.apk
+*.aab
+*.jks
+*.keystore
+keystore/
+keystore.properties
 client/target/
