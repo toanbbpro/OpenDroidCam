@@ -20,7 +20,7 @@ android {
         applicationId = "com.toanbb.opendroidcam"
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
+        versionCode = 6
         versionName = "1.0.4"
 
         manifestPlaceholders["admobAppId"] = admobAppId
