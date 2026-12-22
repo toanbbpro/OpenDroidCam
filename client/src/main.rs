@@ -30,7 +30,7 @@ pub(crate) enum ClientLang {
 #[command(
     name = "opendroidcam-client",
     version,
-    about = "OpenDroidCam Windows Virtual Webcam Client"
+    about = "OpenDroidCam Desktop Client (Windows Virtual Webcam & macOS FFmpeg)"
 )]
 pub(crate) struct Args {
     /// Run in headless console CLI mode without opening the GUI
@@ -48,7 +48,7 @@ pub(crate) struct Args {
     #[arg(long)]
     usb: bool,
 
-    /// Virtual camera backend (auto, obs, mf)
+    /// Output backend (auto, obs, mf, ffplay)
     #[arg(long, value_enum, default_value_t = BackendChoice::Auto)]
     backend: BackendChoice,
 

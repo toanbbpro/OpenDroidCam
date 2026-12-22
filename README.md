@@ -30,14 +30,14 @@ Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENS
 - **Full Camera & PC Remote Controls** (`GET /` Web Dashboard & `/v1/ctl`) + **Save/Restore Presets** + **OLED Blackout Mode**.
 - **Non-Intrusive Floating Ad Banner**: Positioned above the bottom control bar (~4/5 down) so camera controls remain unobstructed. Configure `ADMOB_APP_ID` and `ADMOB_BANNER_ID` via Gradle properties, environment variables, or GitHub Actions secrets for production builds.
 
-## Windows Virtual Webcam Client (Rust)
-Located in `windows-client/` (`opendroidcam-client`). Turns any OpenDroidCam stream into a native Windows Virtual Webcam without needing OBS Studio open.
+## Desktop Client (Rust — Windows & macOS)
+Located in `client/` (`opendroidcam-client`). Turns any OpenDroidCam stream into a native Windows Virtual Webcam (without needing OBS Studio open) or a low-latency macOS FFmpeg/`ffplay` output window.
 
 ### Install / Build
 - Download `OpenDroidCam-Client-v1.0.4-x64.msi`, `OpenDroidCam-v1.0.4-android.apk`, and `OpenDroidCam-v1.0.4-android.aab` from [GitHub Releases](https://github.com/toanbbpro/OpenDroidCam/releases).
 - Or build from source:
   ```bash
-  cd windows-client
+  cd client
   cargo test
   cargo build --release
   ```

@@ -48,6 +48,7 @@ fn collect_local_ipv4_prefixes() -> Vec<[u8; 3]> {
     }
 
     // Parse ipconfig on Windows to discover additional LAN/Wi-Fi adapters
+    #[cfg(target_os = "windows")]
     if let Ok(output) = Command::new("ipconfig").output() {
         let text = String::from_utf8_lossy(&output.stdout);
         for prefix in parse_ipconfig_prefixes(&text) {
@@ -55,9 +56,45 @@ fn collect_local_ipv4_prefixes() -> Vec<[u8; 3]> {
         }
     }
 
+    // Parse ifconfig on macOS/Linux to discover additional LAN/Wi-Fi adapters
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Ok(output) = Command::new("ifconfig").output() {
+        let text = String::from_utf8_lossy(&output.stdout);
+        for prefix in parse_ifconfig_prefixes(&text) {
+            prefixes.insert(prefix);
+        }
+    }
+
     prefixes.into_iter().collect()
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+pub(crate) fn parse_ifconfig_prefixes(text: &str) -> Vec<[u8; 3]> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let rest = if let Some(r) = trimmed.strip_prefix("inet ") {
+            r
+        } else {
+            continue;
+        };
+        let Some(candidate) = rest.split_whitespace().next() else {
+            continue;
+        };
+        if let Ok(ip) = candidate.parse::<Ipv4Addr>() {
+            let o = ip.octets();
+            if !ip.is_loopback() && !ip.is_link_local() && o[0] != 0 {
+                let prefix = [o[0], o[1], o[2]];
+                if !out.contains(&prefix) {
+                    out.push(prefix);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn parse_ipconfig_prefixes(text: &str) -> Vec<[u8; 3]> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -204,5 +241,20 @@ Loopback:
 "#;
         let prefixes = parse_ipconfig_prefixes(sample);
         assert_eq!(prefixes, vec![[192, 168, 1], [172, 25, 160]]);
+    }
+
+    #[test]
+    fn parses_ifconfig_ipv4_prefixes() {
+        let sample = r#"
+lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+	inet 127.0.0.1 netmask 0xff000000
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+	inet 192.168.1.42 netmask 0xffffff00 broadcast 192.168.1.255
+	inet6 fe80::1%en0 prefixlen 64 scopeid 0x6
+bridge100: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+	inet 192.168.64.1 netmask 0xffffff00 broadcast 192.168.64.255
+"#;
+        let prefixes = parse_ifconfig_prefixes(sample);
+        assert_eq!(prefixes, vec![[192, 168, 1], [192, 168, 64]]);
     }
 }

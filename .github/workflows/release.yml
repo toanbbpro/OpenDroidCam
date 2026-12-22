@@ -88,10 +88,10 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: windows-client
+          workspaces: client
 
       - name: Test and build Rust Windows client
-        working-directory: windows-client
+        working-directory: client
         run: |
           cargo test
           cargo build --release
@@ -109,11 +109,11 @@ jobs:
         run: |
           $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '1.0.4' }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          wix build windows-client/wix/OpenDroidCamClient.wxs `
+          wix build client/wix/OpenDroidCamClient.wxs `
             -d "Version=$version" `
-            -d "ExePath=windows-client/target/release/opendroidcam-client.exe" `
+            -d "ExePath=client/target/release/opendroidcam-client.exe" `
             -d "LicensePath=LICENSE" `
-            -d "IconPath=windows-client/assets/opendroidcam.ico" `
+            -d "IconPath=client/assets/opendroidcam.ico" `
             -o "dist/OpenDroidCam-Client-v$version-x64.msi"
 
       - name: Upload Windows MSI artifact
@@ -122,9 +122,53 @@ jobs:
           name: windows-msi
           path: dist/*.msi
 
+  macos:
+    name: Build macOS Client
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client
+
+      - name: Test and build Rust macOS client
+        working-directory: client
+        run: |
+          cargo test
+          cargo build --release
+
+      - name: Package macOS client archive
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="1.0.4"
+          fi
+          ARCH="$(uname -m)"
+          mkdir -p dist/pkg
+          cp client/target/release/opendroidcam-client dist/pkg/
+          cp LICENSE dist/pkg/
+          tar -czf "dist/OpenDroidCam-Client-v${VERSION}-macos-${ARCH}.tar.gz" -C dist/pkg .
+
+      - name: Upload macOS client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-client
+          path: dist/*.tar.gz
+
   release:
     name: Publish GitHub Release
-    needs: [android, windows]
+    needs: [android, windows, macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

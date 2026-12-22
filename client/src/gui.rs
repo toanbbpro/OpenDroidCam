@@ -74,11 +74,16 @@ impl SharedState {
 }
 
 pub(crate) fn run_gui(args: Args) -> Result<(), String> {
+    let title = if cfg!(target_os = "macos") {
+        "Open Droid Cam — macOS Client"
+    } else {
+        "Open Droid Cam — Windows Client"
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1160.0, 740.0])
             .with_min_inner_size([880.0, 580.0])
-            .with_title("Open Droid Cam — Windows Client"),
+            .with_title(title),
         ..Default::default()
     };
 
@@ -127,7 +132,7 @@ impl OpenDroidCamApp {
             port_text: args.port.to_string(),
             token: args.token.unwrap_or_default(),
             use_h264: args.h264,
-            enable_vcam: true,
+            enable_vcam: !cfg!(target_os = "macos"),
             backend: args.backend,
             target_vcam_fps: args.fps,
             chroma_bg_path: args.chroma_bg,
@@ -530,7 +535,12 @@ impl eframe::App for OpenDroidCamApp {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.heading(egui::RichText::new("Open Droid Cam").strong().color(egui::Color32::WHITE));
-                ui.label(egui::RichText::new("Windows Virtual Webcam").small().color(egui::Color32::from_rgb(148, 163, 184)));
+                let subtitle = if cfg!(target_os = "macos") {
+                    "macOS FFmpeg Client"
+                } else {
+                    "Windows Virtual Webcam"
+                };
+                ui.label(egui::RichText::new(subtitle).small().color(egui::Color32::from_rgb(148, 163, 184)));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let lang_label = match self.lang {
@@ -623,7 +633,12 @@ impl eframe::App for OpenDroidCamApp {
 
                     ui.add_space(6.0);
                     let h264_lbl = self.t("Use H.264 (via ffmpeg)", "Dùng H.264 (qua ffmpeg)").to_string();
-                    let vcam_lbl = self.t("Output to Virtual Webcam", "Xuất ra Virtual Webcam").to_string();
+                    let vcam_lbl = if cfg!(target_os = "macos") {
+                        self.t("Open FFmpeg Window (ffplay)", "Mở cửa sổ FFmpeg (ffplay)")
+                    } else {
+                        self.t("Output to Virtual Webcam", "Xuất ra Virtual Webcam")
+                    }
+                    .to_string();
                     ui.checkbox(&mut self.use_h264, h264_lbl);
                     ui.checkbox(&mut self.enable_vcam, vcam_lbl);
 
@@ -633,8 +648,12 @@ impl eframe::App for OpenDroidCamApp {
                             .selected_text(format!("{:?}", self.backend))
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut self.backend, BackendChoice::Auto, "Auto");
-                                ui.selectable_value(&mut self.backend, BackendChoice::Obs, "OBS");
-                                ui.selectable_value(&mut self.backend, BackendChoice::Mf, "MediaFoundation");
+                                #[cfg(not(target_os = "macos"))]
+                                {
+                                    ui.selectable_value(&mut self.backend, BackendChoice::Obs, "OBS");
+                                    ui.selectable_value(&mut self.backend, BackendChoice::Mf, "MediaFoundation");
+                                }
+                                ui.selectable_value(&mut self.backend, BackendChoice::Ffplay, "FFplay (FFmpeg)");
                             });
                     });
 
