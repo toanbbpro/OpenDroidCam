@@ -1,0 +1,909 @@
+use crate::chroma::{apply_chroma_key, ChromaBackground};
+use crate::discovery::{discover_devices, DiscoveredDevice};
+use crate::mjpeg::MjpegReader;
+use crate::vcam::{BackendChoice, VirtualCamOutput};
+use crate::{
+    build_base_url, build_http_agent, decode_jpeg_rgb, ensure_vcam, fetch_status, http_get,
+    send_control, setup_adb_forward, upload_bg_image, validate_host, validate_token, Args,
+    ClientLang, H264StreamReader, PhoneStatus,
+};
+use eframe::egui;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+struct PreviewFrame {
+    width: u32,
+    height: u32,
+    rgb: Vec<u8>,
+}
+
+#[derive(Clone, Default)]
+struct StreamMetrics {
+    frames_sent: u64,
+    live_fps: f32,
+    width: u32,
+    height: u32,
+    vcam_active: bool,
+    backend_name: String,
+}
+
+#[derive(Clone)]
+struct SharedState {
+    devices: Arc<Mutex<Vec<DiscoveredDevice>>>,
+    scanning: Arc<AtomicBool>,
+    streaming: Arc<AtomicBool>,
+    stop_signal: Arc<AtomicBool>,
+    status: Arc<Mutex<Option<PhoneStatus>>>,
+    preview: Arc<Mutex<Option<PreviewFrame>>>,
+    metrics: Arc<Mutex<StreamMetrics>>,
+    message: Arc<Mutex<String>>,
+    error: Arc<Mutex<Option<String>>>,
+}
+
+impl SharedState {
+    fn new() -> Self {
+        Self {
+            devices: Arc::new(Mutex::new(Vec::new())),
+            scanning: Arc::new(AtomicBool::new(false)),
+            streaming: Arc::new(AtomicBool::new(false)),
+            stop_signal: Arc::new(AtomicBool::new(false)),
+            status: Arc::new(Mutex::new(None)),
+            preview: Arc::new(Mutex::new(None)),
+            metrics: Arc::new(Mutex::new(StreamMetrics::default())),
+            message: Arc::new(Mutex::new(String::new())),
+            error: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn set_error(&self, err: Option<String>) {
+        if let Ok(mut g) = self.error.lock() {
+            *g = err;
+        }
+    }
+
+    fn set_message(&self, msg: impl Into<String>) {
+        if let Ok(mut g) = self.message.lock() {
+            *g = msg.into();
+        }
+    }
+}
+
+pub(crate) fn run_gui(args: Args) -> Result<(), String> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1160.0, 740.0])
+            .with_min_inner_size([880.0, 580.0])
+            .with_title("Open Droid Cam — Windows Client"),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Open Droid Cam",
+        options,
+        Box::new(move |cc| Ok(Box::new(OpenDroidCamApp::new(cc, args)))),
+    )
+    .map_err(|e| format!("GUI error: {e}"))
+}
+
+struct OpenDroidCamApp {
+    lang: ClientLang,
+    host: String,
+    port_text: String,
+    token: String,
+    use_h264: bool,
+    enable_vcam: bool,
+    backend: BackendChoice,
+    target_vcam_fps: f64,
+    chroma_bg_path: Option<PathBuf>,
+
+    // Editable local mirrors synced from PhoneStatus
+    zoom_val: f32,
+    exposure_val: i32,
+    quality_val: u32,
+    bitrate_val: u32,
+    last_status_poll: Instant,
+
+    shared: SharedState,
+    preview_tex: Option<egui::TextureHandle>,
+    stream_thread: Option<thread::JoinHandle<()>>,
+}
+
+impl OpenDroidCamApp {
+    fn new(cc: &eframe::CreationContext<'_>, args: Args) -> Self {
+        let mut visuals = egui::Visuals::dark();
+        visuals.panel_fill = egui::Color32::from_rgb(9, 13, 22);
+        visuals.window_fill = egui::Color32::from_rgb(17, 24, 39);
+        visuals.extreme_bg_color = egui::Color32::from_rgb(15, 23, 42);
+        cc.egui_ctx.set_visuals(visuals);
+
+        let app = Self {
+            lang: args.lang,
+            host: args.ip.unwrap_or_default(),
+            port_text: args.port.to_string(),
+            token: args.token.unwrap_or_default(),
+            use_h264: args.h264,
+            enable_vcam: true,
+            backend: args.backend,
+            target_vcam_fps: args.fps,
+            chroma_bg_path: args.chroma_bg,
+            zoom_val: 1.0,
+            exposure_val: 0,
+            quality_val: 80,
+            bitrate_val: 10,
+            last_status_poll: Instant::now() - Duration::from_secs(10),
+            shared: SharedState::new(),
+            preview_tex: None,
+            stream_thread: None,
+        };
+
+        app.trigger_scan(&cc.egui_ctx);
+        app
+    }
+
+    fn t<'a>(&self, en: &'a str, vi: &'a str) -> &'a str {
+        match self.lang {
+            ClientLang::En => en,
+            ClientLang::Vi => vi,
+        }
+    }
+
+    fn parsed_port(&self) -> u16 {
+        self.port_text.trim().parse::<u16>().unwrap_or(4747)
+    }
+
+    fn validated_token(&self) -> Option<String> {
+        let t = self.token.trim();
+        if t.is_empty() {
+            None
+        } else {
+            validate_token(Some(t)).ok().flatten()
+        }
+    }
+
+    fn trigger_scan(&self, ctx: &egui::Context) {
+        if self.shared.scanning.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let port = self.parsed_port();
+        let token = self.validated_token();
+        let shared = self.shared.clone();
+        let ctx = ctx.clone();
+        let lang = self.lang;
+        shared.set_error(None);
+        shared.set_message(match lang {
+            ClientLang::En => "Scanning USB & local Wi-Fi network...",
+            ClientLang::Vi => "Đang quét USB và mạng Wi-Fi nội bộ...",
+        });
+
+        thread::spawn(move || {
+            let found = discover_devices(port, token.as_deref());
+            let count = found.len();
+            if let Ok(mut g) = shared.devices.lock() {
+                *g = found;
+            }
+            shared.set_message(match lang {
+                ClientLang::En => format!("Found {count} device(s)"),
+                ClientLang::Vi => format!("Tìm thấy {count} thiết bị"),
+            });
+            shared.scanning.store(false, Ordering::SeqCst);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_status_async(&mut self, ctx: &egui::Context) {
+        let Ok(host) = validate_host(&self.host) else {
+            return;
+        };
+        let port = self.parsed_port();
+        let token = self.validated_token();
+        let shared = self.shared.clone();
+        let ctx = ctx.clone();
+        self.last_status_poll = Instant::now();
+
+        thread::spawn(move || {
+            let agent = build_http_agent();
+            let base = build_base_url(&host, port);
+            if let Ok(st) = fetch_status(&agent, &base, token.as_deref()) {
+                if let Ok(mut g) = shared.status.lock() {
+                    *g = Some(st);
+                }
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn send_ctl_async(&self, ctx: &egui::Context, cmd: &str, value: Option<&str>) {
+        let Ok(host) = validate_host(&self.host) else {
+            return;
+        };
+        let port = self.parsed_port();
+        let token = self.validated_token();
+        let shared = self.shared.clone();
+        let ctx = ctx.clone();
+        let cmd = cmd.to_string();
+        let value = value.map(|v| v.to_string());
+
+        thread::spawn(move || {
+            let agent = build_http_agent();
+            let base = build_base_url(&host, port);
+            let res = if cmd == "switch_camera" {
+                let url = format!("{base}/v1/ctl?cmd=switch_camera");
+                http_get(&agent, &url, token.as_deref(), 5).map_err(|e| e.to_string())
+            } else if let Some(val) = value.as_deref() {
+                send_control(&agent, &base, token.as_deref(), &cmd, val)
+            } else {
+                let url = format!("{base}/v1/ctl?cmd={cmd}");
+                http_get(&agent, &url, token.as_deref(), 5).map_err(|e| e.to_string())
+            };
+
+            match res {
+                Ok(resp) => {
+                    if let Ok(body) = resp.into_string() {
+                        if let Ok(st) = serde_json::from_str::<PhoneStatus>(&body) {
+                            if let Ok(mut g) = shared.status.lock() {
+                                *g = Some(st);
+                            }
+                        }
+                    }
+                    shared.set_error(None);
+                }
+                Err(e) => shared.set_error(Some(e)),
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn upload_custom_bg_async(&self, ctx: &egui::Context, path: PathBuf) {
+        let Ok(host) = validate_host(&self.host) else {
+            return;
+        };
+        let port = self.parsed_port();
+        let token = self.validated_token();
+        let shared = self.shared.clone();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let agent = build_http_agent();
+            let base = build_base_url(&host, port);
+            match upload_bg_image(&agent, &base, &path, token.as_deref(), ClientLang::En) {
+                Ok(()) => {
+                    if let Ok(st) = fetch_status(&agent, &base, token.as_deref()) {
+                        if let Ok(mut g) = shared.status.lock() {
+                            *g = Some(st);
+                        }
+                    }
+                    shared.set_error(None);
+                }
+                Err(e) => shared.set_error(Some(e)),
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_stream(&mut self, ctx: &egui::Context) {
+        if self.shared.streaming.load(Ordering::SeqCst) {
+            return;
+        }
+        let host = match validate_host(&self.host) {
+            Ok(h) => h,
+            Err(e) => {
+                self.shared.set_error(Some(e));
+                return;
+            }
+        };
+        let port = self.parsed_port();
+        let token = self.validated_token();
+        let use_h264 = self.use_h264;
+        let enable_vcam = self.enable_vcam;
+        let backend = self.backend;
+        let fps = self.target_vcam_fps;
+        let chroma_path = self.chroma_bg_path.clone();
+        let lang = self.lang;
+
+        self.shared.stop_signal.store(false, Ordering::SeqCst);
+        self.shared.streaming.store(true, Ordering::SeqCst);
+        self.shared.set_error(None);
+        self.shared.set_message(match lang {
+            ClientLang::En => "Connecting stream...",
+            ClientLang::Vi => "Đang kết nối luồng...",
+        });
+
+        let shared = self.shared.clone();
+        let ctx = ctx.clone();
+
+        let handle = thread::spawn(move || {
+            let result = run_stream_worker(
+                &host,
+                port,
+                token.as_deref(),
+                use_h264,
+                enable_vcam,
+                backend,
+                fps,
+                chroma_path.as_deref(),
+                &shared,
+                &ctx,
+            );
+            if let Err(e) = result {
+                shared.set_error(Some(e));
+            }
+            shared.streaming.store(false, Ordering::SeqCst);
+            if let Ok(mut m) = shared.metrics.lock() {
+                m.vcam_active = false;
+                m.live_fps = 0.0;
+            }
+            ctx.request_repaint();
+        });
+        self.stream_thread = Some(handle);
+    }
+
+    fn stop_stream(&mut self) {
+        self.shared.stop_signal.store(true, Ordering::SeqCst);
+        if let Some(h) = self.stream_thread.take() {
+            let _ = h.join();
+        }
+        self.shared.streaming.store(false, Ordering::SeqCst);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_stream_worker(
+    host: &str,
+    port: u16,
+    token: Option<&str>,
+    use_h264: bool,
+    enable_vcam: bool,
+    backend: BackendChoice,
+    fps: f64,
+    chroma_path: Option<&std::path::Path>,
+    shared: &SharedState,
+    ctx: &egui::Context,
+) -> Result<(), String> {
+    if host == "127.0.0.1" && crate::detect_usb_device() {
+        let _ = setup_adb_forward(port);
+    }
+
+    let agent = build_http_agent();
+    let base_url = build_base_url(host, port);
+
+    if let Ok(st) = fetch_status(&agent, &base_url, token) {
+        if let Ok(mut g) = shared.status.lock() {
+            *g = Some(st);
+        }
+        ctx.request_repaint();
+    }
+
+    let mut chroma_bg = match chroma_path {
+        Some(p) => Some(ChromaBackground::load(p)?),
+        None => None,
+    };
+
+    let mut vcam: Option<VirtualCamOutput> = None;
+    let mut frames_sent: u64 = 0;
+    let mut fps_counter: u64 = 0;
+    let mut fps_timer = Instant::now();
+
+    let mut handle_frame = |w: u32, h: u32, mut rgb: Vec<u8>| -> Result<(), String> {
+        if let Some(bg) = chroma_bg.as_mut() {
+            let bg_rgb = bg.rgb_for_size(w, h);
+            apply_chroma_key(&mut rgb, bg_rgb);
+        }
+
+        let mut backend_name = "Preview Only".to_string();
+        if enable_vcam {
+            ensure_vcam(&mut vcam, w, h, fps, backend, ClientLang::En)?;
+            if let Some(cam) = vcam.as_mut() {
+                cam.send_rgb(&rgb)
+                    .map_err(|e| format!("VirtualCam send error: {e}"))?;
+            }
+            backend_name = format!("{backend:?}");
+        }
+
+        frames_sent += 1;
+        fps_counter += 1;
+        let elapsed = fps_timer.elapsed().as_secs_f32();
+        let live_fps = if elapsed >= 1.0 {
+            let val = fps_counter as f32 / elapsed;
+            fps_counter = 0;
+            fps_timer = Instant::now();
+            val
+        } else {
+            shared.metrics.lock().map(|m| m.live_fps).unwrap_or(0.0)
+        };
+
+        if let Ok(mut p) = shared.preview.lock() {
+            *p = Some(PreviewFrame {
+                width: w,
+                height: h,
+                rgb,
+            });
+        }
+        if let Ok(mut m) = shared.metrics.lock() {
+            m.frames_sent = frames_sent;
+            m.live_fps = live_fps;
+            m.width = w;
+            m.height = h;
+            m.vcam_active = enable_vcam;
+            m.backend_name = backend_name;
+        }
+        ctx.request_repaint();
+        Ok(())
+    };
+
+    if use_h264 {
+        let st = fetch_status(&agent, &base_url, token)?;
+        let width = if st.actual_width > 0 { st.actual_width } else { 1280 };
+        let height = if st.actual_height > 0 { st.actual_height } else { 720 };
+        let mut h264 = H264StreamReader::spawn(&base_url, token, width, height)?;
+        let mut frame_buf = vec![0u8; (width * height * 3) as usize];
+        shared.set_message(format!("H.264 {width}x{height}"));
+
+        while !shared.stop_signal.load(Ordering::SeqCst) {
+            if let Err(e) = h264.stdout.read_exact(&mut frame_buf) {
+                if shared.stop_signal.load(Ordering::SeqCst) {
+                    break;
+                }
+                return Err(format!("H.264 stream ended: {e}"));
+            }
+            handle_frame(width, height, frame_buf.clone())?;
+        }
+    } else {
+        let video_url = format!("{base_url}/video");
+        let resp = http_get(&agent, &video_url, token, 10).map_err(|e| format!("HTTP error: {e}"))?;
+        let mut reader = MjpegReader::new(resp.into_reader());
+        shared.set_message("MJPEG Live");
+
+        while !shared.stop_signal.load(Ordering::SeqCst) {
+            let jpeg = match reader.next_frame() {
+                Ok(Some(buf)) => buf,
+                Ok(None) => break,
+                Err(e) => {
+                    if shared.stop_signal.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    return Err(format!("MJPEG stream error: {e}"));
+                }
+            };
+            let (w, h, rgb) = decode_jpeg_rgb(&jpeg)?;
+            handle_frame(w, h, rgb)?;
+        }
+    }
+
+    Ok(())
+}
+
+impl eframe::App for OpenDroidCamApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.stop_stream();
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let is_streaming = self.shared.streaming.load(Ordering::SeqCst);
+        let is_scanning = self.shared.scanning.load(Ordering::SeqCst);
+
+        // Periodic status refresh when host is filled
+        if !self.host.trim().is_empty()
+            && self.last_status_poll.elapsed() >= Duration::from_millis(1800)
+        {
+            self.poll_status_async(ctx);
+        }
+
+        // Sync local sliders when status updates
+        let status_snapshot = self.shared.status.lock().ok().and_then(|g| g.clone());
+        if let Some(st) = &status_snapshot {
+            self.zoom_val = st.zoom;
+            self.exposure_val = st.exposure;
+            self.quality_val = st.quality.clamp(40, 95);
+            self.bitrate_val = st.bitrate.clamp(2, 25);
+        }
+
+        // Upload newest preview frame to GPU texture
+        if let Ok(mut guard) = self.shared.preview.lock() {
+            if let Some(frame) = guard.take() {
+                let color_img = egui::ColorImage::from_rgb(
+                    [frame.width as usize, frame.height as usize],
+                    &frame.rgb,
+                );
+                match &mut self.preview_tex {
+                    Some(tex) => tex.set(color_img, egui::TextureOptions::LINEAR),
+                    None => {
+                        self.preview_tex = Some(ctx.load_texture(
+                            "preview",
+                            color_img,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+            }
+        }
+
+        let metrics = self.shared.metrics.lock().map(|m| m.clone()).unwrap_or_default();
+        let error_msg = self.shared.error.lock().ok().and_then(|e| e.clone());
+        let info_msg = self.shared.message.lock().map(|m| m.clone()).unwrap_or_default();
+
+        // Top Bar
+        egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.heading(egui::RichText::new("Open Droid Cam").strong().color(egui::Color32::WHITE));
+                ui.label(egui::RichText::new("Windows Virtual Webcam").small().color(egui::Color32::from_rgb(148, 163, 184)));
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let lang_label = match self.lang {
+                        ClientLang::En => "EN | VI",
+                        ClientLang::Vi => "VI | EN",
+                    };
+                    if ui.button(lang_label).clicked() {
+                        self.lang = match self.lang {
+                            ClientLang::En => ClientLang::Vi,
+                            ClientLang::Vi => ClientLang::En,
+                        };
+                    }
+
+                    let (badge_text, badge_color) = if is_streaming && metrics.vcam_active {
+                        ("LIVE + VirtualCam", egui::Color32::from_rgb(34, 197, 94))
+                    } else if is_streaming {
+                        ("LIVE Preview", egui::Color32::from_rgb(56, 189, 248))
+                    } else {
+                        ("Idle", egui::Color32::from_rgb(148, 163, 184))
+                    };
+                    ui.colored_label(badge_color, format!("● {badge_text}"));
+                });
+            });
+            ui.add_space(4.0);
+        });
+
+        // Left Panel: Auto-Discovery & Connection
+        egui::SidePanel::left("left_panel")
+            .resizable(true)
+            .default_width(275.0)
+            .min_width(240.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.strong(self.t("Discovered Devices", "Thiết bị đang phát"));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let btn_text = if is_scanning {
+                                self.t("Scanning...", "Đang quét...")
+                            } else {
+                                self.t("Scan", "Quét lại")
+                            };
+                            if ui.add_enabled(!is_scanning, egui::Button::new(btn_text)).clicked() {
+                                self.trigger_scan(ctx);
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+
+                    let devices = self.shared.devices.lock().map(|d| d.clone()).unwrap_or_default();
+                    if devices.is_empty() {
+                        ui.label(
+                            egui::RichText::new(if is_scanning {
+                                self.t("Searching USB & LAN...", "Đang dò USB & Wi-Fi...")
+                            } else {
+                                self.t("No devices found yet. Ensure app is streaming.", "Chưa thấy thiết bị. Hãy mở app trên điện thoại.")
+                            })
+                            .small()
+                            .color(egui::Color32::from_rgb(148, 163, 184)),
+                        );
+                    } else {
+                        for dev in devices {
+                            let selected = self.host == dev.host && self.parsed_port() == dev.port;
+                            if ui.selectable_label(selected, dev.display_label()).clicked() {
+                                self.host = dev.host.clone();
+                                self.port_text = dev.port.to_string();
+                                self.poll_status_async(ctx);
+                            }
+                        }
+                    }
+
+                    ui.separator();
+                    ui.strong(self.t("Connection", "Kết nối"));
+                    ui.add_space(4.0);
+
+                    egui::Grid::new("conn_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label(self.t("Host / IP:", "Địa chỉ IP:"));
+                        ui.add(egui::TextEdit::singleline(&mut self.host).hint_text("192.168.1.50 / 127.0.0.1"));
+                        ui.end_row();
+
+                        ui.label(self.t("Port:", "Cổng:"));
+                        ui.add(egui::TextEdit::singleline(&mut self.port_text).desired_width(80.0));
+                        ui.end_row();
+
+                        ui.label(self.t("PIN / Token:", "Mã PIN:"));
+                        let pin_hint = self.t("Optional", "Nếu có").to_string();
+                        ui.add(egui::TextEdit::singleline(&mut self.token).password(true).hint_text(pin_hint));
+                        ui.end_row();
+                    });
+
+                    ui.add_space(6.0);
+                    let h264_lbl = self.t("Use H.264 (via ffmpeg)", "Dùng H.264 (qua ffmpeg)").to_string();
+                    let vcam_lbl = self.t("Output to Virtual Webcam", "Xuất ra Virtual Webcam").to_string();
+                    ui.checkbox(&mut self.use_h264, h264_lbl);
+                    ui.checkbox(&mut self.enable_vcam, vcam_lbl);
+
+                    ui.horizontal(|ui| {
+                        ui.label(self.t("Backend:", "Backend:"));
+                        egui::ComboBox::from_id_salt("backend_combo")
+                            .selected_text(format!("{:?}", self.backend))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.backend, BackendChoice::Auto, "Auto");
+                                ui.selectable_value(&mut self.backend, BackendChoice::Obs, "OBS");
+                                ui.selectable_value(&mut self.backend, BackendChoice::Mf, "MediaFoundation");
+                            });
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.label("PC FPS:");
+                        ui.add(egui::Slider::new(&mut self.target_vcam_fps, 15.0..=60.0).step_by(1.0));
+                    });
+
+                    ui.horizontal(|ui| {
+                        if ui.button(self.t("PC Chroma BG...", "Nền Chroma PC...")).clicked() {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Images", &["png", "jpg", "jpeg"])
+                                .pick_file()
+                            {
+                                self.chroma_bg_path = Some(path);
+                            }
+                        }
+                        if self.chroma_bg_path.is_some() && ui.button("✕").clicked() {
+                            self.chroma_bg_path = None;
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if !is_streaming {
+                            let start_btn = egui::Button::new(
+                                egui::RichText::new(self.t("▶ Start Stream", "▶ Bắt đầu phát")).strong().color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(234, 88, 12));
+                            if ui.add_sized([ui.available_width(), 34.0], start_btn).clicked() {
+                                self.start_stream(ctx);
+                            }
+                        } else {
+                            let stop_btn = egui::Button::new(
+                                egui::RichText::new(self.t("■ Stop Stream", "■ Dừng phát")).strong().color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(220, 38, 38));
+                            if ui.add_sized([ui.available_width(), 34.0], stop_btn).clicked() {
+                                self.stop_stream();
+                            }
+                        }
+                    });
+
+                    if !info_msg.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(&info_msg).small().color(egui::Color32::from_rgb(56, 189, 248)));
+                    }
+                    if let Some(err) = &error_msg {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(err).small().color(egui::Color32::from_rgb(248, 113, 113)));
+                    }
+                });
+            });
+
+        // Right Panel: Phone Camera & Stream Parameters
+        egui::SidePanel::right("right_panel")
+            .resizable(true)
+            .default_width(290.0)
+            .min_width(250.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(6.0);
+                    ui.strong(self.t("Camera & Stream Controls", "Chỉnh thông số Camera"));
+                    ui.add_space(4.0);
+
+                    let Some(st) = status_snapshot.as_ref() else {
+                        ui.label(
+                            egui::RichText::new(self.t(
+                                "Select or connect to a phone to adjust parameters.",
+                                "Chọn hoặc kết nối điện thoại để chỉnh thông số.",
+                            ))
+                            .small()
+                            .color(egui::Color32::from_rgb(148, 163, 184)),
+                        );
+                        return;
+                    };
+
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Phone: {} • {} FPS • {}% 🔋",
+                            st.resolution, st.target_fps, st.battery
+                        ))
+                        .small()
+                        .color(egui::Color32::from_rgb(74, 222, 128)),
+                    );
+                    ui.separator();
+
+                    // Resolution
+                    ui.label(self.t("Resolution:", "Độ phân giải:"));
+                    ui.horizontal_wrapped(|ui| {
+                        for res in ["480p", "720p", "1080p", "4K"] {
+                            if ui.selectable_label(st.resolution.eq_ignore_ascii_case(res), res).clicked() {
+                                self.send_ctl_async(ctx, "resolution", Some(res));
+                            }
+                        }
+                    });
+
+                    // FPS
+                    ui.label(self.t("Target FPS:", "FPS mục tiêu:"));
+                    ui.horizontal_wrapped(|ui| {
+                        for f in [15u32, 24, 30, 60] {
+                            if ui.selectable_label(st.target_fps == f, format!("{f}")).clicked() {
+                                self.send_ctl_async(ctx, "fps", Some(&f.to_string()));
+                            }
+                        }
+                    });
+
+                    // Orientation
+                    ui.label(self.t("Orientation:", "Hướng xoay:"));
+                    ui.horizontal_wrapped(|ui| {
+                        for ori in ["Auto", "Portrait", "Landscape"] {
+                            if ui.selectable_label(st.orientation.eq_ignore_ascii_case(ori), ori).clicked() {
+                                self.send_ctl_async(ctx, "orientation", Some(ori));
+                            }
+                        }
+                    });
+
+                    ui.add_space(4.0);
+                    if ui.button(self.t("🔄 Switch Camera (Front/Back)", "🔄 Đổi Camera (Trước/Sau)")).clicked() {
+                        self.send_ctl_async(ctx, "switch_camera", None);
+                    }
+
+                    ui.separator();
+                    ui.strong(self.t("AI Virtual Background", "Nền ảo AI"));
+                    ui.horizontal_wrapped(|ui| {
+                        for bg in ["off", "blur", "green", "office", "studio", "sunset", "custom"] {
+                            if ui.selectable_label(st.bg_mode.eq_ignore_ascii_case(bg), bg).clicked() {
+                                self.send_ctl_async(ctx, "bg", Some(bg));
+                            }
+                        }
+                    });
+                    if ui.button(self.t("🖼 Upload Custom BG...", "🖼 Tải ảnh nền lên...")).clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Images", &["png", "jpg", "jpeg"])
+                            .pick_file()
+                        {
+                            self.upload_custom_bg_async(ctx, path);
+                        }
+                    }
+
+                    ui.separator();
+                    ui.strong(self.t("Optics & Quality", "Quang học & Chất lượng"));
+
+                    // Zoom
+                    let max_z = st.max_zoom.max(1.1);
+                    let min_z = st.min_zoom.min(1.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Zoom:");
+                        let resp = ui.add(egui::Slider::new(&mut self.zoom_val, min_z..=max_z).fixed_decimals(2));
+                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                            self.send_ctl_async(ctx, "zoom", Some(&format!("{:.2}", self.zoom_val)));
+                        }
+                    });
+
+                    // Exposure
+                    if st.max_exposure > st.min_exposure {
+                        ui.horizontal(|ui| {
+                            ui.label(self.t("Exposure:", "Phơi sáng:"));
+                            let resp = ui.add(egui::Slider::new(&mut self.exposure_val, st.min_exposure..=st.max_exposure));
+                            if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                                self.send_ctl_async(ctx, "exposure", Some(&self.exposure_val.to_string()));
+                            }
+                        });
+                    }
+
+                    // JPEG Quality
+                    ui.horizontal(|ui| {
+                        ui.label(self.t("JPEG Qual:", "Chất lượng:"));
+                        let resp = ui.add(egui::Slider::new(&mut self.quality_val, 40..=95));
+                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                            self.send_ctl_async(ctx, "quality", Some(&self.quality_val.to_string()));
+                        }
+                    });
+
+                    // H264 Bitrate
+                    ui.horizontal(|ui| {
+                        ui.label("H.264 Mbps:");
+                        let resp = ui.add(egui::Slider::new(&mut self.bitrate_val, 2..=25));
+                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                            self.send_ctl_async(ctx, "bitrate", Some(&self.bitrate_val.to_string()));
+                        }
+                    });
+
+                    // White Balance
+                    ui.horizontal(|ui| {
+                        ui.label(self.t("White Bal:", "Cân bằng trắng:"));
+                        egui::ComboBox::from_id_salt("wb_combo")
+                            .selected_text(&st.wb)
+                            .show_ui(ui, |ui| {
+                                for wb in ["auto", "daylight", "cloudy", "tungsten", "fluorescent"] {
+                                    if ui.selectable_label(st.wb.eq_ignore_ascii_case(wb), wb).clicked() {
+                                        self.send_ctl_async(ctx, "wb", Some(wb));
+                                    }
+                                }
+                            });
+                    });
+
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(st.torch, self.t("Flash", "Đèn flash")).clicked() {
+                            self.send_ctl_async(ctx, "torch", Some(if st.torch { "0" } else { "1" }));
+                        }
+                        if ui.selectable_label(st.mic, "Mic").clicked() {
+                            self.send_ctl_async(ctx, "mic", Some(if st.mic { "0" } else { "1" }));
+                        }
+                        if ui.selectable_label(st.ae_lock, "AE Lock").clicked() {
+                            self.send_ctl_async(ctx, "ae_lock", Some(if st.ae_lock { "0" } else { "1" }));
+                        }
+                        if ui.selectable_label(st.awb_lock, "AWB Lock").clicked() {
+                            self.send_ctl_async(ctx, "awb_lock", Some(if st.awb_lock { "0" } else { "1" }));
+                        }
+                        if st.supports_stabilization
+                            && ui.selectable_label(st.stabilization, self.t("Stabilize", "Chống rung")).clicked()
+                        {
+                            self.send_ctl_async(ctx, "stabilization", Some(if st.stabilization { "0" } else { "1" }));
+                        }
+                        if ui.selectable_label(st.blackout, "OLED Off").clicked() {
+                            self.send_ctl_async(ctx, "blackout", Some(if st.blackout { "0" } else { "1" }));
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    if ui.button(self.t("Reset Camera Defaults", "Khôi phục mặc định")).clicked() {
+                        self.send_ctl_async(ctx, "reset", None);
+                    }
+                });
+            });
+
+        // Center Panel: Live Video Preview
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong(self.t("Live Preview", "Xem trước trực tiếp"));
+                if metrics.width > 0 {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "  {}×{}  •  {:.1} FPS  •  {} frames  •  {}",
+                            metrics.width,
+                            metrics.height,
+                            metrics.live_fps,
+                            metrics.frames_sent,
+                            if metrics.backend_name.is_empty() { "Ready" } else { &metrics.backend_name }
+                        ))
+                        .small()
+                        .color(egui::Color32::from_rgb(148, 163, 184)),
+                    );
+                }
+            });
+            ui.separator();
+
+            let avail = ui.available_size();
+            if let Some(tex) = &self.preview_tex {
+                let tex_size = tex.size_vec2();
+                let scale = (avail.x / tex_size.x).min(avail.y / tex_size.y).max(0.1);
+                let draw_size = tex_size * scale;
+                ui.centered_and_justified(|ui| {
+                    ui.image((tex.id(), draw_size));
+                });
+            } else {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        egui::RichText::new(self.t(
+                            "Select a discovered device on the left and click ▶ Start Stream",
+                            "Chọn thiết bị bên trái rồi bấm ▶ Bắt đầu phát",
+                        ))
+                        .size(16.0)
+                        .color(egui::Color32::from_rgb(148, 163, 184)),
+                    );
+                });
+            }
+        });
+    }
+}

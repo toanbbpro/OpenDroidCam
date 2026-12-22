@@ -1,4 +1,6 @@
 mod chroma;
+mod discovery;
+mod gui;
 mod mjpeg;
 mod vcam;
 
@@ -19,7 +21,7 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
-enum ClientLang {
+pub(crate) enum ClientLang {
     En,
     Vi,
 }
@@ -30,7 +32,10 @@ enum ClientLang {
     version,
     about = "OpenDroidCam Windows Virtual Webcam Client"
 )]
-struct Args {
+pub(crate) struct Args {
+    /// Run in headless console CLI mode without opening the GUI
+    #[arg(long)]
+    nogui: bool,
     /// Phone Wi-Fi IP address (omit if using --usb or interactive prompt)
     #[arg(long)]
     ip: Option<String>,
@@ -80,30 +85,75 @@ struct Args {
     fps: f64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PhoneStatus {
-    resolution: String,
+pub(crate) struct PhoneStatus {
     #[serde(default)]
-    actual_width: u32,
+    pub app: String,
     #[serde(default)]
-    actual_height: u32,
+    pub streaming: bool,
     #[serde(default)]
-    target_fps: u32,
+    pub resolution: String,
     #[serde(default)]
-    battery: u32,
+    pub actual_width: u32,
     #[serde(default)]
-    bg_mode: String,
+    pub actual_height: u32,
+    #[serde(default)]
+    pub fps: f32,
+    #[serde(default)]
+    pub target_fps: u32,
+    #[serde(default)]
+    pub quality: u32,
+    #[serde(default)]
+    pub torch: bool,
+    #[serde(default)]
+    pub mic: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom: f32,
+    #[serde(default = "default_zoom")]
+    pub min_zoom: f32,
+    #[serde(default = "default_zoom")]
+    pub max_zoom: f32,
+    #[serde(default)]
+    pub exposure: i32,
+    #[serde(default)]
+    pub min_exposure: i32,
+    #[serde(default)]
+    pub max_exposure: i32,
+    #[serde(default)]
+    pub wb: String,
+    #[serde(default)]
+    pub ae_lock: bool,
+    #[serde(default)]
+    pub awb_lock: bool,
+    #[serde(default)]
+    pub stabilization: bool,
+    #[serde(default)]
+    pub supports_stabilization: bool,
+    #[serde(default)]
+    pub orientation: String,
+    #[serde(default)]
+    pub bitrate: u32,
+    #[serde(default)]
+    pub blackout: bool,
+    #[serde(default)]
+    pub battery: u32,
+    #[serde(default)]
+    pub bg_mode: String,
+}
+
+fn default_zoom() -> f32 {
+    1.0
 }
 
 const MAX_WIDTH: u32 = 7680;
 const MAX_HEIGHT: u32 = 4320;
 
-fn build_http_agent() -> ureq::Agent {
+pub(crate) fn build_http_agent() -> ureq::Agent {
     ureq::AgentBuilder::new().redirects(0).build()
 }
 
-fn validate_host(host: &str) -> Result<String, String> {
+pub(crate) fn validate_host(host: &str) -> Result<String, String> {
     let trimmed = host.trim();
     if trimmed.is_empty() {
         return Err("Host cannot be empty".to_string());
@@ -118,7 +168,7 @@ fn validate_host(host: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn validate_token(token: Option<&str>) -> Result<Option<String>, String> {
+pub(crate) fn validate_token(token: Option<&str>) -> Result<Option<String>, String> {
     let Some(t) = token else {
         return Ok(None);
     };
@@ -128,7 +178,7 @@ fn validate_token(token: Option<&str>) -> Result<Option<String>, String> {
     Ok(Some(t.to_string()))
 }
 
-fn percent_encode(input: &str) -> String {
+pub(crate) fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for b in input.as_bytes() {
         let ch = *b as char;
@@ -141,11 +191,11 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
-fn build_base_url(host: &str, port: u16) -> String {
+pub(crate) fn build_base_url(host: &str, port: u16) -> String {
     format!("http://{host}:{port}")
 }
 
-fn http_get(
+pub(crate) fn http_get(
     agent: &ureq::Agent,
     url: &str,
     token: Option<&str>,
@@ -175,7 +225,87 @@ fn format_ureq_err(err: ureq::Error, lang: ClientLang) -> String {
     }
 }
 
-fn setup_adb_forward(port: u16) -> Result<(), String> {
+pub(crate) fn fetch_status(
+    agent: &ureq::Agent,
+    base_url: &str,
+    token: Option<&str>,
+) -> Result<PhoneStatus, String> {
+    let url = format!("{base_url}/v1/status");
+    let resp = http_get(agent, &url, token, 3).map_err(|e| format!("HTTP error: {e}"))?;
+    resp.into_json::<PhoneStatus>()
+        .map_err(|e| format!("Invalid status JSON: {e}"))
+}
+
+pub(crate) fn send_control(
+    agent: &ureq::Agent,
+    base_url: &str,
+    token: Option<&str>,
+    cmd: &str,
+    value: &str,
+) -> Result<ureq::Response, String> {
+    let url = format!(
+        "{base_url}/v1/ctl?cmd={}&value={}",
+        percent_encode(cmd),
+        percent_encode(value)
+    );
+    http_get(agent, &url, token, 5).map_err(|e| format!("HTTP error: {e}"))
+}
+
+pub(crate) struct H264StreamReader {
+    child: std::process::Child,
+    pub stdout: std::process::ChildStdout,
+}
+
+impl H264StreamReader {
+    pub fn spawn(
+        base_url: &str,
+        token: Option<&str>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, String> {
+        if width < 16 || height < 16 || width > MAX_WIDTH || height > MAX_HEIGHT {
+            return Err(format!("Unsupported H.264 stream dimensions: {width}x{height}"));
+        }
+        let url = format!("{base_url}/h264");
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-fflags", "nobuffer", "-flags", "low_delay"]);
+        if let Some(t) = token {
+            if !t.is_empty() {
+                cmd.args(["-headers", &format!("X-Auth-Token: {t}\r\n")]);
+            }
+        }
+        let mut child = cmd
+            .args([
+                "-f",
+                "h264",
+                "-i",
+                &url,
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to spawn ffmpeg (is ffmpeg in PATH?): {e}"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Missing ffmpeg stdout".to_string())?;
+        Ok(Self { child, stdout })
+    }
+}
+
+impl Drop for H264StreamReader {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub(crate) fn setup_adb_forward(port: u16) -> Result<(), String> {
     let spec = format!("tcp:{port}");
     let out = Command::new("adb")
         .args(["forward", &spec, &spec])
@@ -189,7 +319,7 @@ fn setup_adb_forward(port: u16) -> Result<(), String> {
     Ok(())
 }
 
-fn detect_usb_device() -> bool {
+pub(crate) fn detect_usb_device() -> bool {
     Command::new("adb")
         .arg("devices")
         .output()
@@ -244,7 +374,7 @@ fn resolve_host(args: &Args) -> Result<String, String> {
     validate_host(trimmed)
 }
 
-fn decode_jpeg_rgb(jpeg: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+pub(crate) fn decode_jpeg_rgb(jpeg: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = JpegDecoder::new_with_options(jpeg, options);
     let pixels = decoder.decode().map_err(|e| format!("JPEG decode error: {e:?}"))?;
@@ -254,7 +384,7 @@ fn decode_jpeg_rgb(jpeg: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((info.width as u32, info.height as u32, pixels))
 }
 
-fn ensure_vcam(
+pub(crate) fn ensure_vcam(
     vcam: &mut Option<VirtualCamOutput>,
     width: u32,
     height: u32,
@@ -279,7 +409,7 @@ fn ensure_vcam(
     Ok(())
 }
 
-fn upload_bg_image(
+pub(crate) fn upload_bg_image(
     agent: &ureq::Agent,
     base_url: &str,
     path: &PathBuf,
@@ -447,6 +577,13 @@ fn stream_h264_ffmpeg(
 
 fn main() {
     let args = Args::parse();
+    if !args.nogui && args.ip.is_none() && !args.usb {
+        if let Err(e) = gui::run_gui(args) {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let token_owned = match validate_token(args.token.as_deref()) {
         Ok(t) => t,
         Err(e) => {
