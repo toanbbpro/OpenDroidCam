@@ -4,12 +4,12 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val admobAppId = (project.findProperty("ADMOB_APP_ID") as String?)
-    ?: System.getenv("ADMOB_APP_ID")
+val admobAppId = (project.findProperty("ADMOB_APP_ID") as String?)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() }
     ?: "ca-app-pub-3940256099942544~3347511713"
 
-val admobBannerId = (project.findProperty("ADMOB_BANNER_ID") as String?)
-    ?: System.getenv("ADMOB_BANNER_ID")
+val admobBannerId = (project.findProperty("ADMOB_BANNER_ID") as String?)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ADMOB_BANNER_ID")?.takeIf { it.isNotBlank() }
     ?: "ca-app-pub-3940256099942544/6300978111"
 
 android {
