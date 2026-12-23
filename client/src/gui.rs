@@ -73,17 +73,77 @@ impl SharedState {
     }
 }
 
+fn load_window_icon() -> Option<egui::IconData> {
+    let bytes = include_bytes!("../../docs/logo.png");
+    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
+fn install_unicode_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let candidates: &[&str] = if cfg!(target_os = "windows") {
+        &[
+            r"C:\Windows\Fonts\segoeui.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Windows\Fonts\seguisym.ttf",
+        ]
+    } else if cfg!(target_os = "macos") {
+        &[
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/System/Library/Fonts/SFNS.ttf",
+            "/Library/Fonts/Arial.ttf",
+        ]
+    } else {
+        &[
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ]
+    };
+
+    let mut loaded_names = Vec::new();
+    for (idx, path) in candidates.iter().enumerate() {
+        if let Ok(data) = std::fs::read(path) {
+            let name = format!("sys_unicode_{idx}");
+            fonts
+                .font_data
+                .insert(name.clone(), egui::FontData::from_owned(data));
+            loaded_names.push(name);
+        }
+    }
+
+    if !loaded_names.is_empty() {
+        for (offset, name) in loaded_names.iter().enumerate() {
+            if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                list.insert(offset.min(list.len()), name.clone());
+            }
+            if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                list.push(name.clone());
+            }
+        }
+        ctx.set_fonts(fonts);
+    }
+}
+
 pub(crate) fn run_gui(args: Args) -> Result<(), String> {
     let title = if cfg!(target_os = "macos") {
         "Open Droid Cam — macOS Client"
     } else {
         "Open Droid Cam — Windows Client"
     };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1160.0, 740.0])
+        .with_min_inner_size([880.0, 580.0])
+        .with_title(title);
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1160.0, 740.0])
-            .with_min_inner_size([880.0, 580.0])
-            .with_title(title),
+        viewport,
         ..Default::default()
     };
 
@@ -122,6 +182,7 @@ struct OpenDroidCamApp {
 
 impl OpenDroidCamApp {
     fn new(cc: &eframe::CreationContext<'_>, args: Args) -> Self {
+        install_unicode_fonts(&cc.egui_ctx);
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = egui::Color32::from_rgb(9, 13, 22);
         visuals.window_fill = egui::Color32::from_rgb(17, 24, 39);
@@ -739,7 +800,7 @@ impl eframe::App for OpenDroidCamApp {
 
                     ui.label(
                         egui::RichText::new(format!(
-                            "Phone: {} • {} FPS • {}% 🔋",
+                            "Phone: {} • {} FPS • Bat {}%",
                             st.resolution, st.target_fps, st.battery
                         ))
                         .small()
@@ -778,7 +839,7 @@ impl eframe::App for OpenDroidCamApp {
                     });
 
                     ui.add_space(4.0);
-                    if ui.button(self.t("🔄 Switch Camera (Front/Back)", "🔄 Đổi Camera (Trước/Sau)")).clicked() {
+                    if ui.button(self.t("Switch Camera (Front/Back)", "Đổi Camera (Trước/Sau)")).clicked() {
                         self.send_ctl_async(ctx, "switch_camera", None);
                     }
 
@@ -791,7 +852,7 @@ impl eframe::App for OpenDroidCamApp {
                             }
                         }
                     });
-                    if ui.button(self.t("🖼 Upload Custom BG...", "🖼 Tải ảnh nền lên...")).clicked() {
+                    if ui.button(self.t("Upload Custom BG...", "Tải ảnh nền lên...")).clicked() {
                         if let Some(path) = rfd::FileDialog::new()
                             .add_filter("Images", &["png", "jpg", "jpeg"])
                             .pick_file()

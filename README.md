@@ -2,7 +2,7 @@
   <img src="docs/logo.png" alt="OpenDroidCam Logo" width="128"/>
 </p>
 
-# OpenDroidCam (v1.1.0)
+# OpenDroidCam (v1.1.1)
 
 Open-source Android camera & microphone streaming app + Windows Virtual Webcam client. Turn your Android phone into an ultra-low-latency Wi-Fi or USB webcam for OBS Studio, Zoom, Google Meet, Discord, VLC, FFplay, OpenCV, and web browsers.
 
@@ -34,7 +34,7 @@ Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENS
 Located in `client/` (`opendroidcam-client`). Turns any OpenDroidCam stream into a native Windows Virtual Webcam (without needing OBS Studio open) or a low-latency macOS FFmpeg/`ffplay` output window.
 
 ### Install / Build
-- Download `OpenDroidCam-Client-v1.1.0-x64.msi`, `OpenDroidCam-Client-v1.1.0-macos-arm64.dmg` / `.pkg`, `OpenDroidCam-v1.1.0-android.apk`, and `OpenDroidCam-v1.1.0-android.aab` from [GitHub Releases](https://github.com/toanbbpro/OpenDroidCam/releases).
+- Download `OpenDroidCam-Client-v1.1.1-x64.msi`, `OpenDroidCam-Client-v1.1.1-macos-arm64.dmg` / `.pkg`, `OpenDroidCam-v1.1.1-android.apk`, and `OpenDroidCam-v1.1.1-android.aab` from [GitHub Releases](https://github.com/toanbbpro/OpenDroidCam/releases).
 - Or build from source:
   ```bash
   cd client

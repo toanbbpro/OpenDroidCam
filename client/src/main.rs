@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod chroma;
 mod discovery;
 mod gui;
@@ -595,7 +597,22 @@ fn stream_h264_ffmpeg(
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn attach_parent_console_if_cli() {
+    if std::env::args_os().len() > 1 {
+        extern "system" {
+            fn AttachConsole(dwProcessId: u32) -> i32;
+        }
+        unsafe {
+            AttachConsole(0xFFFF_FFFF);
+        }
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "windows")]
+    attach_parent_console_if_cli();
+
     let args = Args::parse();
     if !args.nogui && args.ip.is_none() && !args.usb {
         if let Err(e) = gui::run_gui(args) {
