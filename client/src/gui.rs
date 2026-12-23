@@ -532,7 +532,21 @@ impl OpenDroidCamApp {
                 &ctx,
             );
             if let Err(e) = result {
-                shared.set_error(Some(e));
+                let msg = if cfg!(target_os = "macos")
+                    && (e.contains("os error 65") || e.contains("No route to host"))
+                {
+                    match lang {
+                        ClientLang::En => format!(
+                            "{e}\n\nmacOS blocked local network access. Open System Settings → Privacy & Security → Local Network and enable Open Droid Cam, then try again."
+                        ),
+                        ClientLang::Vi => format!(
+                            "{e}\n\nmacOS đang chặn quyền Mạng nội bộ (Local Network). Vào System Settings → Privacy & Security → Local Network, bật Open Droid Cam rồi thử lại."
+                        ),
+                    }
+                } else {
+                    e
+                };
+                shared.set_error(Some(msg));
             }
             shared.streaming.store(false, Ordering::SeqCst);
             if let Ok(mut m) = shared.metrics.lock() {

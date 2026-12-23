@@ -184,6 +184,7 @@ jobs:
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>LSMinimumSystemVersion</key><string>11.0</string>
             <key>NSHighResolutionCapable</key><true/>
+            <key>NSLocalNetworkUsageDescription</key><string>Open Droid Cam needs local network access to connect to your Android phone webcam over Wi-Fi.</string>
           </dict>
           </plist>
           EOF
