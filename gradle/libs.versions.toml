@@ -10,6 +10,7 @@ coroutines = "1.9.0"
 mlkitSelfie = "16.0.0-beta6"
 playServicesAds = "23.6.0"
 guava = "33.3.1-android"
+zxingCore = "3.5.3"
 junit = "4.13.2"
 
 [libraries]
@@ -35,6 +36,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 mlkit-segmentation-selfie = { group = "com.google.mlkit", name = "segmentation-selfie", version.ref = "mlkitSelfie" }
 play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
 guava = { group = "com.google.guava", name = "guava", version.ref = "guava" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

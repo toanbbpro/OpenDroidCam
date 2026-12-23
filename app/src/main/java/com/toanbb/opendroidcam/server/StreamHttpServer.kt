@@ -519,6 +519,7 @@ class StreamHttpServer(
         val s = controlCallback.getState()
         val json = JSONObject().apply {
             put("app", "OpenDroidCam")
+            put("deviceName", com.toanbb.opendroidcam.util.DiscoveryBroadcaster.deviceDisplayName())
             put("streaming", s.isStreaming)
             put("ip", if (s.usbOnlyMode) "127.0.0.1" else s.ipAddress)
             put("port", s.port)

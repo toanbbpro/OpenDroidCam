@@ -91,6 +91,9 @@ pub(crate) struct PhoneStatus {
     #[serde(default)]
     pub app: String,
     #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    #[allow(dead_code)]
     pub streaming: bool,
     #[serde(default)]
     pub resolution: String,
@@ -99,6 +102,7 @@ pub(crate) struct PhoneStatus {
     #[serde(default)]
     pub actual_height: u32,
     #[serde(default)]
+    #[allow(dead_code)]
     pub fps: f32,
     #[serde(default)]
     pub target_fps: u32,

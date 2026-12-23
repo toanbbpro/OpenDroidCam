@@ -1,10 +1,13 @@
 use crate::{build_base_url, build_http_agent, detect_usb_device, http_get, setup_adb_forward, PhoneStatus};
-use std::collections::HashSet;
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const BEACON_PORT: u16 = 4748;
 
 #[derive(Debug, Clone)]
 pub(crate) struct DiscoveredDevice {
@@ -12,6 +15,7 @@ pub(crate) struct DiscoveredDevice {
     pub port: u16,
     pub is_usb: bool,
     pub auth_required: bool,
+    pub device_name: String,
     pub resolution: String,
     pub battery: u32,
 }
@@ -19,23 +23,99 @@ pub(crate) struct DiscoveredDevice {
 impl DiscoveredDevice {
     pub fn display_label(&self) -> String {
         let kind = if self.is_usb { "USB" } else { "Wi-Fi" };
+        let name_part = if self.device_name.is_empty() {
+            String::new()
+        } else {
+            format!("{} ", self.device_name)
+        };
         if self.auth_required {
-            format!("[{kind}] {}:{} (PIN)", self.host, self.port)
+            format!("[{kind}] {name_part}({}:{}) PIN", self.host, self.port)
         } else if self.resolution.is_empty() {
-            format!("[{kind}] {}:{}", self.host, self.port)
+            format!("[{kind}] {name_part}({}:{})", self.host, self.port)
         } else {
             format!(
-                "[{kind}] {}:{} • {} • {}%",
+                "[{kind}] {name_part}({}:{}) • {} • {}%",
                 self.host, self.port, self.resolution, self.battery
             )
         }
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UdpBeacon {
+    #[serde(default)]
+    app: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    ip: String,
+    #[serde(default = "default_port")]
+    port: u16,
+    #[serde(default)]
+    auth_enabled: bool,
+    #[serde(default)]
+    resolution: String,
+    #[serde(default)]
+    battery: u32,
+}
+
+fn default_port() -> u16 {
+    4747
+}
+
+pub(crate) fn parse_udp_beacon(json_str: &str, sender_ip: Option<String>) -> Option<DiscoveredDevice> {
+    let beacon: UdpBeacon = serde_json::from_str(json_str).ok()?;
+    if beacon.app != "OpenDroidCam" {
+        return None;
+    }
+    let host = if !beacon.ip.trim().is_empty() && beacon.ip != "0.0.0.0" {
+        beacon.ip.trim().to_string()
+    } else {
+        sender_ip?
+    };
+    Some(DiscoveredDevice {
+        host,
+        port: beacon.port,
+        is_usb: false,
+        auth_required: beacon.auth_enabled,
+        device_name: beacon.name,
+        resolution: beacon.resolution,
+        battery: beacon.battery,
+    })
+}
+
+fn listen_udp_beacons(listen_ms: u64) -> Vec<DiscoveredDevice> {
+    let mut found = Vec::new();
+    let Ok(socket) = UdpSocket::bind(("0.0.0.0", BEACON_PORT)) else {
+        return found;
+    };
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(180)));
+    let deadline = Instant::now() + Duration::from_millis(listen_ms);
+    let mut buf = [0u8; 2048];
+
+    while Instant::now() < deadline {
+        match socket.recv_from(&mut buf) {
+            Ok((len, src)) => {
+                if let Ok(text) = std::str::from_utf8(&buf[..len]) {
+                    let sender_ip = match src {
+                        SocketAddr::V4(v4) => Some(v4.ip().to_string()),
+                        _ => None,
+                    };
+                    if let Some(dev) = parse_udp_beacon(text, sender_ip) {
+                        found.push(dev);
+                    }
+                }
+            }
+            Err(_) => continue,
+        }
+    }
+    found
+}
+
 fn collect_local_ipv4_prefixes() -> Vec<[u8; 3]> {
     let mut prefixes = HashSet::new();
 
-    // Primary outbound interface via UDP socket (no packets sent)
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
         if sock.connect("8.8.8.8:80").is_ok() {
             if let Ok(SocketAddr::V4(local)) = sock.local_addr() {
@@ -142,6 +222,7 @@ fn probe_endpoint(host: &str, port: u16, is_usb: bool, token: Option<&str>) -> O
                 port,
                 is_usb,
                 auth_required: false,
+                device_name: status.device_name,
                 resolution: status.resolution,
                 battery: status.battery,
             })
@@ -154,6 +235,7 @@ fn probe_endpoint(host: &str, port: u16, is_usb: bool, token: Option<&str>) -> O
                     port,
                     is_usb,
                     auth_required: true,
+                    device_name: String::new(),
                     resolution: String::new(),
                     battery: 0,
                 })
@@ -168,7 +250,10 @@ fn probe_endpoint(host: &str, port: u16, is_usb: bool, token: Option<&str>) -> O
 pub(crate) fn discover_devices(port: u16, token: Option<&str>) -> Vec<DiscoveredDevice> {
     let found = Arc::new(Mutex::new(Vec::<DiscoveredDevice>::new()));
 
-    // 1. Check USB (ADB) first
+    // 1. Listen for UDP broadcast beacons on port 4748 in parallel
+    let udp_handle = thread::spawn(|| listen_udp_beacons(900));
+
+    // 2. Check USB (ADB)
     if detect_usb_device() {
         let _ = setup_adb_forward(port);
     }
@@ -178,7 +263,7 @@ pub(crate) fn discover_devices(port: u16, token: Option<&str>) -> Vec<Discovered
         }
     }
 
-    // 2. Scan local /24 IPv4 subnets in parallel
+    // 3. Scan local /24 IPv4 subnets in parallel as fallback
     let prefixes = collect_local_ipv4_prefixes();
     let mut targets = Vec::new();
     for p in prefixes {
@@ -219,7 +304,31 @@ pub(crate) fn discover_devices(port: u16, token: Option<&str>) -> Vec<Discovered
         }
     }
 
-    let mut list = found.lock().map(|g| g.clone()).unwrap_or_default();
+    // Merge UDP + TCP results, keeping richest metadata per (host, port)
+    let mut merged: HashMap<(String, u16), DiscoveredDevice> = HashMap::new();
+    if let Ok(guard) = found.lock() {
+        for dev in guard.iter() {
+            merged.insert((dev.host.clone(), dev.port), dev.clone());
+        }
+    }
+    if let Ok(udp_list) = udp_handle.join() {
+        for dev in udp_list {
+            merged
+                .entry((dev.host.clone(), dev.port))
+                .and_modify(|existing| {
+                    if existing.device_name.is_empty() && !dev.device_name.is_empty() {
+                        existing.device_name = dev.device_name.clone();
+                    }
+                    if existing.resolution.is_empty() && !dev.resolution.is_empty() {
+                        existing.resolution = dev.resolution.clone();
+                        existing.battery = dev.battery;
+                    }
+                })
+                .or_insert(dev);
+        }
+    }
+
+    let mut list: Vec<DiscoveredDevice> = merged.into_values().collect();
     list.sort_by(|a, b| b.is_usb.cmp(&a.is_usb).then_with(|| a.host.cmp(&b.host)));
     list
 }
@@ -256,5 +365,15 @@ bridge100: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
 "#;
         let prefixes = parse_ifconfig_prefixes(sample);
         assert_eq!(prefixes, vec![[192, 168, 1], [192, 168, 64]]);
+    }
+
+    #[test]
+    fn parses_udp_beacon_json() {
+        let json = r#"{"app":"OpenDroidCam","name":"Pixel 8","ip":"192.168.1.50","port":4747,"authEnabled":false,"resolution":"1080p","fps":30,"battery":88}"#;
+        let dev = parse_udp_beacon(json, None).expect("valid beacon");
+        assert_eq!(dev.host, "192.168.1.50");
+        assert_eq!(dev.device_name, "Pixel 8");
+        assert_eq!(dev.resolution, "1080p");
+        assert_eq!(dev.battery, 88);
     }
 }

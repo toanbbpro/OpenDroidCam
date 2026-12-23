@@ -42,6 +42,7 @@ import com.toanbb.opendroidcam.server.StreamHttpServer
 import com.toanbb.opendroidcam.settings.SettingsStore
 import com.toanbb.opendroidcam.ui.localizedContext
 import com.toanbb.opendroidcam.util.AuthUtils
+import com.toanbb.opendroidcam.util.DiscoveryBroadcaster
 import com.toanbb.opendroidcam.util.HttpQuery
 import com.toanbb.opendroidcam.util.NetworkUtils
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +81,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
     private var wifiLock: WifiManager.WifiLock? = null
     private var h264Encoder: H264Encoder? = null
     private val h264Lock = Any()
+    private val discoveryBroadcaster = DiscoveryBroadcaster { _state.value }
 
     private val _state = MutableStateFlow(StreamState())
     val state: StateFlow<StreamState> = _state.asStateFlow()
@@ -268,10 +270,12 @@ class StreamingService : LifecycleService(), ServerControlCallback {
         }
 
         httpServer.start(lifecycleScope, current.port, current.usbOnlyMode)
+        discoveryBroadcaster.start(lifecycleScope)
         _state.update { it.copy(isStreaming = true, errorMessage = null) }
     }
 
     fun stopStreaming() {
+        discoveryBroadcaster.stop()
         httpServer.stop()
         releaseH264Encoder()
         audioEngine.stop()

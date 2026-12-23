@@ -87,4 +87,10 @@
 
     <string name="bg_applied">Custom virtual background applied</string>
     <string name="bg_failed">Failed to load background image</string>
+
+    <string name="cd_show_qr">Show Quick-Connect QR Code</string>
+    <string name="qr_dialog_title">Quick-Connect QR Code</string>
+    <string name="qr_dialog_desc">Scan with another device or phone camera to open the Web Remote Dashboard:</string>
+    <string name="qr_include_pin">Include PIN token in QR</string>
+    <string name="btn_close">Close</string>
 </resources>

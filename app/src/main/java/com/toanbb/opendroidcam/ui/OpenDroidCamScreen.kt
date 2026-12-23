@@ -42,11 +42,14 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -95,6 +98,7 @@ import com.toanbb.opendroidcam.model.StreamState
 import com.toanbb.opendroidcam.model.VideoResolution
 import com.toanbb.opendroidcam.model.WhiteBalance
 import com.toanbb.opendroidcam.service.StreamingService
+import com.toanbb.opendroidcam.util.QrCodeGenerator
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,6 +119,7 @@ fun OpenDroidCamScreen(
         var showTuning by remember { mutableStateOf(false) }
         var showSettings by remember { mutableStateOf(false) }
         var showLensPicker by remember { mutableStateOf(false) }
+        var showQrDialog by remember { mutableStateOf(false) }
 
         if (!hasPermissions) {
             PermissionGate(onRequestPermissions = onRequestPermissions)
@@ -228,7 +233,8 @@ fun OpenDroidCamScreen(
                             copiedTemplate.replace("__URL__", url),
                             Toast.LENGTH_SHORT
                         ).show()
-                    }
+                    },
+                    onShowQr = { showQrDialog = true }
                 )
 
                 QuickControlsRow(
@@ -272,6 +278,13 @@ fun OpenDroidCamScreen(
                     }
                 }
             }
+        }
+
+        if (showQrDialog) {
+            QuickConnectQrDialog(
+                state = state,
+                onDismiss = { showQrDialog = false }
+            )
         }
 
         if (showLensPicker) {
@@ -458,7 +471,8 @@ private fun TopStatusBar(
 @Composable
 private fun ConnectionInfoCard(
     state: StreamState,
-    onCopyUrl: () -> Unit
+    onCopyUrl: () -> Unit,
+    onShowQr: () -> Unit
 ) {
     val host = if (state.usbOnlyMode) "127.0.0.1" else state.ipAddress
     val mjpegUrl = "http://$host:${state.port}/video"
@@ -502,15 +516,97 @@ private fun ConnectionInfoCard(
                     fontSize = 11.sp
                 )
             }
-            IconButton(onClick = onCopyUrl) {
-                Icon(
-                    imageVector = Icons.Default.ContentCopy,
-                    contentDescription = tr(R.string.cd_copy_url),
-                    tint = Color.White
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onShowQr) {
+                    Icon(
+                        imageVector = Icons.Default.QrCode2,
+                        contentDescription = tr(R.string.cd_show_qr),
+                        tint = Color.White
+                    )
+                }
+                IconButton(onClick = onCopyUrl) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = tr(R.string.cd_copy_url),
+                        tint = Color.White
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun QuickConnectQrDialog(
+    state: StreamState,
+    onDismiss: () -> Unit
+) {
+    var includePin by remember { mutableStateOf(false) }
+    val host = if (state.usbOnlyMode) "127.0.0.1" else state.ipAddress
+    val tokenSuffix = if (includePin && state.authEnabled && state.authToken.isNotBlank()) {
+        "?token=${Uri.encode(state.authToken)}"
+    } else {
+        ""
+    }
+    val dashboardUrl = "http://$host:${state.port}/$tokenSuffix"
+    val qrBitmap = remember(dashboardUrl) { QrCodeGenerator.generateBitmap(dashboardUrl, 512) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr(R.string.qr_dialog_title)) },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = tr(R.string.qr_dialog_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (qrBitmap != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White,
+                        modifier = Modifier.size(210.dp)
+                    ) {
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = tr(R.string.cd_show_qr),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(10.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = dashboardUrl,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (state.authEnabled && state.authToken.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = tr(R.string.qr_include_pin),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Switch(checked = includePin, onCheckedChange = { includePin = it })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr(R.string.btn_close))
+            }
+        }
+    )
 }
 
 @Composable

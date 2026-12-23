@@ -21,7 +21,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = 6
-        versionName = "1.0.4"
+        versionName = "1.0.5"
 
         manifestPlaceholders["admobAppId"] = admobAppId
         buildConfigField("String", "ADMOB_BANNER_UNIT_ID", "\"$admobBannerId\"")
@@ -99,6 +99,7 @@ dependencies {
     implementation(libs.mlkit.segmentation.selfie)
     implementation(libs.play.services.ads)
     implementation(libs.guava)
+    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
 }

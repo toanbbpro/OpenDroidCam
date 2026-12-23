@@ -87,4 +87,10 @@
 
     <string name="bg_applied">Đã áp dụng ảnh nền ảo</string>
     <string name="bg_failed">Không thể đọc ảnh nền</string>
+
+    <string name="cd_show_qr">Hiện mã QR kết nối nhanh</string>
+    <string name="qr_dialog_title">Mã QR kết nối nhanh</string>
+    <string name="qr_dialog_desc">Quét bằng thiết bị khác để mở nhanh bảng điều khiển Web Remote:</string>
+    <string name="qr_include_pin">Kèm mã PIN trong QR</string>
+    <string name="btn_close">Đóng</string>
 </resources>
