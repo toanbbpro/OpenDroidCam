@@ -25,6 +25,7 @@
 
     <Feature Id="MainFeature" Title="OpenDroidCam Client" Level="1">
       <ComponentRef Id="ClientFiles" />
+      <ComponentRef Id="FfmpegFiles" />
       <ComponentRef Id="ClientShortcuts" />
     </Feature>
   </Package>
@@ -42,6 +43,11 @@
             Part="last"
             Action="set"
             System="yes" />
+      </Component>
+
+      <Component Id="FfmpegFiles" Guid="C47E2A91-3B58-4D1F-9E62-8A1F5B70D303">
+        <File Id="FfmpegExe" Source="$(var.FfmpegPath)" KeyPath="yes" />
+        <File Id="FfplayExe" Source="$(var.FfplayPath)" />
       </Component>
 
       <Component Id="ClientShortcuts" Guid="B83F1D09-64E1-4F2A-A93D-2D1F7A22E002" Directory="AppMenuFolder">

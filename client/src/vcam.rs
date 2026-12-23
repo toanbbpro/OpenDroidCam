@@ -106,7 +106,7 @@ impl VirtualCamOutput {
 fn open_ffplay(width: u32, height: u32, fps: f64) -> Result<OutputInner, String> {
     let size = format!("{width}x{height}");
     let rate = format!("{fps}");
-    let mut child = Command::new("ffplay")
+    let mut child = Command::new(crate::resolve_bundled_tool("ffplay"))
         .args([
             "-f",
             "rawvideo",

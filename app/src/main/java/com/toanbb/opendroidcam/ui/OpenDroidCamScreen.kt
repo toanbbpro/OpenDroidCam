@@ -8,10 +8,16 @@ import android.view.MotionEvent
 import android.widget.Toast
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,11 +56,10 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,6 +93,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -156,19 +162,41 @@ fun OpenDroidCamScreen(
             if (!isInPipMode) {
                 TopStatusBar(
                     state = state,
-                    onOpenSettings = { showSettings = true },
-                    onEnterPip = onEnterPip,
+                    onShowQr = {
+                        showTuning = false
+                        showQrDialog = true
+                    },
+                    onOpenSettings = {
+                        showTuning = false
+                        showSettings = true
+                    },
+                    onEnterPip = {
+                        showTuning = false
+                        onEnterPip()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                                listOf(Color(0xCC07090E), Color.Transparent)
                             )
                         )
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 )
+
+                // Tap anywhere outside the tuning panel (on preview or chrome) to dismiss it
+                if (showTuning) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { showTuning = false }
+                    )
+                }
 
                 Column(
                     modifier = Modifier
@@ -176,17 +204,18 @@ fun OpenDroidCamScreen(
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))
+                                listOf(Color.Transparent, Color(0xE607090E))
                             )
                         )
                         .navigationBarsPadding()
-                        .padding(16.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (state.thermalWarning) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = Color(0xFF78350F).copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -199,112 +228,109 @@ fun OpenDroidCamScreen(
                     }
 
                     state.errorMessage?.let { err ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF7F1D1D).copy(alpha = 0.92f),
-                        modifier = Modifier.fillMaxWidth()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF7F1D1D).copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = err,
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showTuning,
+                        enter = fadeIn() + slideInVertically { it / 3 },
+                        exit = fadeOut() + slideOutVertically { it / 3 }
                     ) {
-                        Text(
-                            text = err,
-                            color = Color(0xFFFCA5A5),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        CameraTuningPanel(
+                            state = state,
+                            onResolutionSelected = { service?.onSetResolution(it) },
+                            onBackgroundSelected = { service?.setBackgroundMode(it) },
+                            onPickBackgroundImage = onPickBackgroundImage,
+                            onWhiteBalanceSelected = { service?.setWhiteBalance(it) },
+                            onManualFocusToggle = { service?.setManualFocus(it) },
+                            onFocusDistanceChange = { service?.setFocusDistance(it) },
+                            onAeLockToggle = { service?.setAeLock(!state.aeLock) },
+                            onAwbLockToggle = { service?.setAwbLock(!state.awbLock) },
+                            onStabilizationToggle = { service?.setStabilization(!state.stabilization) },
+                            onZoomChange = { service?.setZoom(it) },
+                            onExposureChange = { service?.setExposure(it) },
+                            onMirrorHToggle = { service?.setMirrorHorizontal(!state.mirrorHorizontal) },
+                            onMirrorVToggle = { service?.setMirrorVertical(!state.mirrorVertical) },
+                            onNoiseSuppressionToggle = { service?.setNoiseSuppression(!state.noiseSuppression) },
+                            onPrivacyToggle = { service?.setPrivacyPaused(!state.privacyPaused) },
+                            onBrightnessChange = { service?.setBrightness(it) },
+                            onContrastChange = { service?.setContrast(it) }
                         )
                     }
-                }
 
-                AnimatedVisibility(visible = showTuning) {
-                    CameraTuningPanel(
+                    if (!showTuning) {
+                        FloatingAdBanner(
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
+
+                    QuickControlsRow(
                         state = state,
-                        onResolutionSelected = { service?.onSetResolution(it) },
-                        onBackgroundSelected = { service?.setBackgroundMode(it) },
-                        onPickBackgroundImage = onPickBackgroundImage,
-                        onWhiteBalanceSelected = { service?.setWhiteBalance(it) },
-                        onManualFocusToggle = { service?.setManualFocus(it) },
-                        onFocusDistanceChange = { service?.setFocusDistance(it) },
-                        onAeLockToggle = { service?.setAeLock(!state.aeLock) },
-                        onAwbLockToggle = { service?.setAwbLock(!state.awbLock) },
-                        onStabilizationToggle = { service?.setStabilization(!state.stabilization) },
-                        onZoomChange = { service?.setZoom(it) },
-                        onExposureChange = { service?.setExposure(it) },
-                        onMirrorHToggle = { service?.setMirrorHorizontal(!state.mirrorHorizontal) },
-                        onMirrorVToggle = { service?.setMirrorVertical(!state.mirrorVertical) },
-                        onNoiseSuppressionToggle = { service?.setNoiseSuppression(!state.noiseSuppression) },
-                        onPrivacyToggle = { service?.setPrivacyPaused(!state.privacyPaused) },
-                        onBrightnessChange = { service?.setBrightness(it) },
-                        onContrastChange = { service?.setContrast(it) }
+                        tuningOpen = showTuning,
+                        onToggleStream = {
+                            showTuning = false
+                            service?.toggleStreaming()
+                        },
+                        onSwitchCamera = {
+                            showTuning = false
+                            if (state.availableCameras.size > 2) {
+                                showLensPicker = true
+                            } else {
+                                service?.switchCamera(null)
+                            }
+                        },
+                        onToggleTorch = {
+                            showTuning = false
+                            service?.toggleTorch()
+                        },
+                        onToggleMic = {
+                            showTuning = false
+                            service?.toggleMic()
+                        },
+                        onToggleTuning = { showTuning = !showTuning },
+                        onToggleBlackout = {
+                            showTuning = false
+                            service?.toggleBlackoutMode()
+                        }
                     )
                 }
 
-                if (!showTuning) {
-                    FloatingAdBanner(
-                        modifier = Modifier.padding(bottom = 2.dp)
-                    )
-                }
-
-                val copiedTemplate = tr(R.string.copied_toast, "__URL__")
-                ConnectionInfoCard(
-                    state = state,
-                    onCopyUrl = {
-                        val host = if (state.usbOnlyMode) "127.0.0.1" else state.ipAddress
-                        val tokenSuffix = if (state.authEnabled && state.authToken.isNotBlank()) {
-                            "?token=${Uri.encode(state.authToken)}"
-                        } else {
-                            ""
+                if (state.blackoutMode) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black)
+                            .clickable { service?.toggleBlackoutMode() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (state.isStreaming) tr(R.string.blackout_streaming) else tr(R.string.blackout_idle),
+                                color = Color(0xFF475569),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = tr(R.string.blackout_tap_wake),
+                                color = Color(0xFF334155),
+                                fontSize = 12.sp
+                            )
                         }
-                        val url = "http://$host:${state.port}/video$tokenSuffix"
-                        val clipboard = baseContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("OpenDroidCam URL", url))
-                        Toast.makeText(
-                            baseContext,
-                            copiedTemplate.replace("__URL__", url),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    onShowQr = { showQrDialog = true }
-                )
-
-                QuickControlsRow(
-                    state = state,
-                    onToggleStream = { service?.toggleStreaming() },
-                    onSwitchCamera = {
-                        if (state.availableCameras.size > 2) {
-                            showLensPicker = true
-                        } else {
-                            service?.switchCamera(null)
-                        }
-                    },
-                    onToggleTorch = { service?.toggleTorch() },
-                    onToggleMic = { service?.toggleMic() },
-                    onToggleTuning = { showTuning = !showTuning },
-                    onToggleBlackout = { service?.toggleBlackoutMode() }
-                )
-            }
-
-            if (state.blackoutMode) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black)
-                        .clickable { service?.toggleBlackoutMode() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (state.isStreaming) tr(R.string.blackout_streaming) else tr(R.string.blackout_idle),
-                            color = Color(0xFF475569),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = tr(R.string.blackout_tap_wake),
-                            color = Color(0xFF334155),
-                            fontSize = 12.sp
-                        )
                     }
                 }
-            }
             } // end if (!isInPipMode)
         }
 
@@ -423,169 +449,175 @@ private fun CameraPreviewSurface(
 @Composable
 private fun TopStatusBar(
     state: StreamState,
+    onShowQr: () -> Unit,
     onOpenSettings: () -> Unit,
     onEnterPip: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val totalClients = state.activeVideoClients + state.activeH264Clients
-    Row(
+    Column(
         modifier = modifier,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // Row 1: Status pill on left, Battery + Action buttons on right (never wraps on narrow screens)
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = CircleShape,
-                color = Color.White,
-                modifier = Modifier.size(26.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f, fill = false)
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_brand_logo),
-                    contentDescription = tr(R.string.app_name),
-                    modifier = Modifier.padding(2.dp)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        if (state.isStreaming) Color(0xFFEF4444) else Color(0xFF334155)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (state.isStreaming) Color(0xFFEF4444).copy(alpha = 0.22f) else Color(0xFF0E1118).copy(alpha = 0.78f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.isStreaming) Color(0xFFEF4444).copy(alpha = 0.7f) else Color(0xFF263044)
                     )
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = if (state.isStreaming) tr(R.string.status_live) else tr(R.string.status_standby),
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.55f)
-            ) {
-                Text(
-                    text = "${state.resolution.label} • ${state.actualFps} FPS • ${tr(R.string.clients_count, totalClients)}",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (state.authEnabled) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = tr(R.string.require_pin_auth),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .padding(end = 2.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-            }
-            Icon(
-                imageVector = Icons.Default.BatteryStd,
-                contentDescription = tr(R.string.cd_battery),
-                tint = Color.White,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = "${state.batteryPercent}%",
-                color = Color.White,
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            if (state.isStreaming) {
-                IconButton(onClick = onEnterPip) {
-                    Icon(
-                        imageVector = Icons.Default.PictureInPictureAlt,
-                        contentDescription = tr(R.string.cd_pip),
-                        tint = Color.White
-                    )
-                }
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = tr(R.string.cd_settings),
-                    tint = Color.White
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConnectionInfoCard(
-    state: StreamState,
-    onCopyUrl: () -> Unit,
-    onShowQr: () -> Unit
-) {
-    val host = if (state.usbOnlyMode) "127.0.0.1" else state.ipAddress
-    val mjpegUrl = "http://$host:${state.port}/video"
-    val h264Url = "http://$host:${state.port}/h264"
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF111827).copy(alpha = 0.92f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "MJPEG: $mjpegUrl",
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "H.264: $h264Url",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                val subLine = buildString {
-                    append(if (state.usbOnlyMode) tr(R.string.usb_only_badge, state.port) else tr(R.string.usb_adb_hint, state.port))
-                    if (state.authEnabled && state.authToken.isNotBlank()) {
-                        append(" • ")
-                        append(tr(R.string.pin_badge, state.authToken))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (state.isStreaming) Color(0xFFEF4444) else Color(0xFF64748B))
+                        )
+                        Text(
+                            text = if (state.isStreaming) tr(R.string.status_live) else tr(R.string.status_standby),
+                            color = if (state.isStreaming) Color(0xFFFCA5A5) else Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
-                Text(
-                    text = subLine,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onShowQr) {
-                    Icon(
-                        imageVector = Icons.Default.QrCode2,
-                        contentDescription = tr(R.string.cd_show_qr),
-                        tint = Color.White
-                    )
-                }
-                IconButton(onClick = onCopyUrl) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = tr(R.string.cd_copy_url),
-                        tint = Color.White
-                    )
+
+                if (state.authEnabled) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF0E1118).copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, Color(0xFF263044)),
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = tr(R.string.require_pin_auth),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
             }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF0E1118).copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, Color(0xFF263044))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BatteryStd,
+                            contentDescription = tr(R.string.cd_battery),
+                            tint = Color(0xFF4ADE80),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${state.batteryPercent}%",
+                            color = Color(0xFFE2E8F0),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF0E1118).copy(alpha = 0.80f),
+                    border = BorderStroke(1.dp, Color(0xFF263044)),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    IconButton(onClick = onShowQr) {
+                        Icon(
+                            imageVector = Icons.Default.QrCode2,
+                            contentDescription = tr(R.string.cd_show_qr),
+                            tint = Color(0xFFE2E8F0),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                if (state.isStreaming) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF0E1118).copy(alpha = 0.80f),
+                        border = BorderStroke(1.dp, Color(0xFF263044)),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        IconButton(onClick = onEnterPip) {
+                            Icon(
+                                imageVector = Icons.Default.PictureInPictureAlt,
+                                contentDescription = tr(R.string.cd_pip),
+                                tint = Color(0xFFE2E8F0),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF0E1118).copy(alpha = 0.80f),
+                    border = BorderStroke(1.dp, Color(0xFF263044)),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = tr(R.string.cd_settings),
+                            tint = Color(0xFFE2E8F0),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Row 2: Compact telemetry strip (never collides with battery or settings)
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0xFF0E1118).copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, Color(0xFF263044))
+        ) {
+            Text(
+                text = "${state.resolution.label} • ${state.actualFps} FPS • ${tr(R.string.clients_count, totalClients)}",
+                color = Color(0xFFE2E8F0),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
         }
     }
 }
@@ -595,6 +627,7 @@ private fun QuickConnectQrDialog(
     state: StreamState,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var includePin by remember { mutableStateOf(false) }
     val host = if (state.usbOnlyMode) "127.0.0.1" else state.ipAddress
     val tokenSuffix = if (includePin && state.authEnabled && state.authToken.isNotBlank()) {
@@ -603,6 +636,7 @@ private fun QuickConnectQrDialog(
         ""
     }
     val dashboardUrl = "http://$host:${state.port}/$tokenSuffix"
+    val copiedTemplate = tr(R.string.copied_toast, "__URL__")
     val qrBitmap = remember(dashboardUrl) { QrCodeGenerator.generateBitmap(dashboardUrl, 512) }
 
     AlertDialog(
@@ -623,7 +657,7 @@ private fun QuickConnectQrDialog(
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color.White,
-                        modifier = Modifier.size(210.dp)
+                        modifier = Modifier.size(200.dp)
                     ) {
                         Image(
                             bitmap = qrBitmap.asImageBitmap(),
@@ -634,12 +668,36 @@ private fun QuickConnectQrDialog(
                         )
                     }
                 }
-                Text(
-                    text = dashboardUrl,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = dashboardUrl,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    IconButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("OpenDroidCam URL", dashboardUrl))
+                            Toast.makeText(
+                                context,
+                                copiedTemplate.replace("__URL__", dashboardUrl),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = tr(R.string.cd_copy_url),
+                            tint = Color(0xFFE2E8F0),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
                 if (state.authEnabled && state.authToken.isNotBlank()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -666,6 +724,7 @@ private fun QuickConnectQrDialog(
 @Composable
 private fun QuickControlsRow(
     state: StreamState,
+    tuningOpen: Boolean,
     onToggleStream: () -> Unit,
     onSwitchCamera: () -> Unit,
     onToggleTorch: () -> Unit,
@@ -673,51 +732,142 @@ private fun QuickControlsRow(
     onToggleTuning: () -> Unit,
     onToggleBlackout: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        shape = RoundedCornerShape(32.dp),
+        color = Color(0xFF0E1118).copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, Color(0xFF263044)),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        IconButton(onClick = onSwitchCamera) {
-            Icon(Icons.Default.Cameraswitch, contentDescription = tr(R.string.cd_switch_camera), tint = Color.White)
-        }
-
-        IconButton(onClick = onToggleTorch, enabled = state.hasFlash) {
-            Icon(
-                imageVector = if (state.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                contentDescription = tr(R.string.cd_toggle_flash),
-                tint = if (state.hasFlash) (if (state.torchEnabled) Color(0xFFFACC15) else Color.White) else Color.Gray
-            )
-        }
-
-        FloatingActionButton(
-            onClick = onToggleStream,
-            shape = CircleShape,
-            containerColor = if (state.isStreaming) Color(0xFFEF4444) else MaterialTheme.colorScheme.primary
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = if (state.isStreaming) Icons.Default.Stop else Icons.Default.PlayArrow,
-                contentDescription = if (state.isStreaming) tr(R.string.cd_stop_stream) else tr(R.string.cd_start_stream),
-                tint = Color.White,
-                modifier = Modifier.size(30.dp)
-            )
-        }
-
-        IconButton(onClick = onToggleMic) {
-            Icon(
-                imageVector = if (state.micEnabled) Icons.Default.Mic else Icons.Default.MicOff,
-                contentDescription = tr(R.string.cd_toggle_mic),
-                tint = if (state.micEnabled) Color.White else Color(0xFFEF4444)
-            )
-        }
-
-        Row {
-            IconButton(onClick = onToggleTuning) {
-                Icon(Icons.Default.Tune, contentDescription = tr(R.string.cd_camera_tuning), tint = Color.White)
+            DockIconButton(
+                onClick = onSwitchCamera,
+                active = false
+            ) {
+                Icon(
+                    Icons.Default.Cameraswitch,
+                    contentDescription = tr(R.string.cd_switch_camera),
+                    tint = Color(0xFFE2E8F0),
+                    modifier = Modifier.size(21.dp)
+                )
             }
-            IconButton(onClick = onToggleBlackout) {
-                Icon(Icons.Default.DarkMode, contentDescription = tr(R.string.cd_blackout_mode), tint = Color.White)
+
+            DockIconButton(
+                onClick = onToggleTorch,
+                enabled = state.hasFlash,
+                active = state.torchEnabled
+            ) {
+                Icon(
+                    imageVector = if (state.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                    contentDescription = tr(R.string.cd_toggle_flash),
+                    tint = if (!state.hasFlash) Color(0xFF475569) else if (state.torchEnabled) Color(0xFFFACC15) else Color(0xFFE2E8F0),
+                    modifier = Modifier.size(21.dp)
+                )
             }
+
+            // Broadcast Shutter / Stream CTA
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                border = BorderStroke(
+                    2.5.dp,
+                    if (state.isStreaming) Color(0xFFEF4444).copy(alpha = 0.85f) else Color(0xFFEA580C).copy(alpha = 0.85f)
+                ),
+                modifier = Modifier
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleStream)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(4.dp)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(if (state.isStreaming) Color(0xFFEF4444) else Color(0xFFEA580C))
+                    ) {
+                        Icon(
+                            imageVector = if (state.isStreaming) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            contentDescription = if (state.isStreaming) tr(R.string.cd_stop_stream) else tr(R.string.cd_start_stream),
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+
+            DockIconButton(
+                onClick = onToggleMic,
+                active = !state.micEnabled,
+                danger = !state.micEnabled
+            ) {
+                Icon(
+                    imageVector = if (state.micEnabled) Icons.Default.Mic else Icons.Default.MicOff,
+                    contentDescription = tr(R.string.cd_toggle_mic),
+                    tint = if (state.micEnabled) Color(0xFFE2E8F0) else Color(0xFFF87171),
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DockIconButton(
+                    onClick = onToggleTuning,
+                    active = tuningOpen
+                ) {
+                    Icon(
+                        Icons.Default.Tune,
+                        contentDescription = tr(R.string.cd_camera_tuning),
+                        tint = if (tuningOpen) Color(0xFFFDBA74) else Color(0xFFE2E8F0),
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                DockIconButton(
+                    onClick = onToggleBlackout,
+                    active = state.blackoutMode
+                ) {
+                    Icon(
+                        Icons.Default.DarkMode,
+                        contentDescription = tr(R.string.cd_blackout_mode),
+                        tint = Color(0xFFE2E8F0),
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockIconButton(
+    onClick: () -> Unit,
+    active: Boolean,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val bg = when {
+        active && danger -> Color(0xFFEF4444).copy(alpha = 0.2f)
+        active -> Color(0xFFEA580C).copy(alpha = 0.22f)
+        else -> Color(0xFF151A24)
+    }
+    val border = when {
+        active && danger -> Color(0xFFEF4444).copy(alpha = 0.6f)
+        active -> Color(0xFFEA580C).copy(alpha = 0.65f)
+        else -> Color(0xFF263044)
+    }
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        border = BorderStroke(1.dp, border),
+        modifier = Modifier.size(44.dp)
+    ) {
+        IconButton(onClick = onClick, enabled = enabled) {
+            content()
         }
     }
 }
@@ -764,203 +914,277 @@ private fun CameraTuningPanel(
     onBrightnessChange: (Float) -> Unit,
     onContrastChange: (Float) -> Unit
 ) {
+    var activeTab by remember { mutableStateOf(0) }
+    val tabLabels = listOf(
+        "Video",
+        if (state.language == AppLanguage.VI) "Quang học" else "Optics",
+        if (state.language == AppLanguage.VI) "Hiệu ứng" else "Effects"
+    )
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = Color(0xFFEA580C).copy(alpha = 0.22f),
+        selectedLabelColor = Color(0xFFFDBA74),
+        containerColor = Color(0xFF151A24),
+        labelColor = Color(0xFFCBD5E1)
+    )
+
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF111827).copy(alpha = 0.94f),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF0E1118).copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, Color(0xFF263044)),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 340.dp)
+            .heightIn(max = 330.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
     ) {
         Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // 3-tab segmented switcher
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF07090E))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                VideoResolution.entries.forEach { res ->
-                    FilterChip(
-                        selected = state.resolution == res,
-                        onClick = { onResolutionSelected(res) },
-                        label = { Text(res.label, fontSize = 12.sp) }
-                    )
+                tabLabels.forEachIndexed { idx, title ->
+                    val selected = activeTab == idx
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (selected) Color(0xFF1E2636) else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { activeTab = idx }
+                    ) {
+                        Text(
+                            text = title,
+                            color = if (selected) Color.White else Color(0xFF94A3B8),
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 7.dp)
+                        )
+                    }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(tr(R.string.virtual_background), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                OutlinedButton(
-                    onClick = onPickBackgroundImage,
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text(tr(R.string.pick_bg_photo), fontSize = 11.sp)
+                when (activeTab) {
+                    0 -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VideoResolution.entries.forEach { res ->
+                                FilterChip(
+                                    selected = state.resolution == res,
+                                    onClick = { onResolutionSelected(res) },
+                                    colors = chipColors,
+                                    label = { Text(res.label, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = state.mirrorHorizontal,
+                                onClick = onMirrorHToggle,
+                                colors = chipColors,
+                                label = { Text(tr(R.string.mirror_h), fontSize = 12.sp) }
+                            )
+                            FilterChip(
+                                selected = state.mirrorVertical,
+                                onClick = onMirrorVToggle,
+                                colors = chipColors,
+                                label = { Text(tr(R.string.mirror_v), fontSize = 12.sp) }
+                            )
+                            FilterChip(
+                                selected = state.noiseSuppression,
+                                onClick = onNoiseSuppressionToggle,
+                                colors = chipColors,
+                                label = { Text(tr(R.string.noise_suppress), fontSize = 12.sp) }
+                            )
+                            FilterChip(
+                                selected = state.privacyPaused,
+                                onClick = onPrivacyToggle,
+                                colors = chipColors,
+                                label = { Text(tr(R.string.privacy_pause), fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    1 -> {
+                        if (state.maxZoom > state.minZoom) {
+                            Text(
+                                text = tr(R.string.zoom_label, String.format(Locale.US, "%.1fx", state.zoomRatio)),
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 12.sp
+                            )
+                            Slider(
+                                value = state.zoomRatio,
+                                onValueChange = onZoomChange,
+                                valueRange = state.minZoom..state.maxZoom
+                            )
+                        }
+
+                        if (state.maxExposure > state.minExposure) {
+                            Text(
+                                text = tr(R.string.exposure_label, state.exposureIndex),
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 12.sp
+                            )
+                            Slider(
+                                value = state.exposureIndex.toFloat(),
+                                onValueChange = { onExposureChange(it.toInt()) },
+                                valueRange = state.minExposure.toFloat()..state.maxExposure.toFloat()
+                            )
+                        }
+
+                        Text(
+                            text = tr(R.string.brightness_fmt, String.format(Locale.US, "%+.2f", state.brightness)),
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 12.sp
+                        )
+                        Slider(
+                            value = state.brightness,
+                            onValueChange = onBrightnessChange,
+                            valueRange = -0.5f..0.5f
+                        )
+
+                        Text(
+                            text = tr(R.string.contrast_fmt, String.format(Locale.US, "%.2fx", state.contrast)),
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 12.sp
+                        )
+                        Slider(
+                            value = state.contrast,
+                            onValueChange = onContrastChange,
+                            valueRange = 0.5f..1.8f
+                        )
+
+                        if (state.supportsManualFocus) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(tr(R.string.auto_focus), color = Color(0xFFE2E8F0), fontSize = 13.sp)
+                                Switch(
+                                    checked = !state.manualFocus,
+                                    onCheckedChange = { isAuto -> onManualFocusToggle(!isAuto) }
+                                )
+                            }
+                            if (state.manualFocus) {
+                                Text(
+                                    text = tr(R.string.focus_distance, String.format(Locale.US, "%.2f", state.focusDistance)),
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 12.sp
+                                )
+                                Slider(
+                                    value = state.focusDistance,
+                                    onValueChange = onFocusDistanceChange,
+                                    valueRange = 0f..1f
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            WhiteBalance.entries.forEach { wb ->
+                                FilterChip(
+                                    selected = state.whiteBalance == wb,
+                                    onClick = { onWhiteBalanceSelected(wb) },
+                                    colors = chipColors,
+                                    label = { Text(whiteBalanceLabel(wb), fontSize = 12.sp) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = state.aeLock,
+                                onClick = onAeLockToggle,
+                                colors = chipColors,
+                                label = { Text(tr(R.string.ae_lock), fontSize = 12.sp) }
+                            )
+                            FilterChip(
+                                selected = state.awbLock,
+                                onClick = onAwbLockToggle,
+                                colors = chipColors,
+                                label = { Text(tr(R.string.awb_lock), fontSize = 12.sp) }
+                            )
+                            if (state.supportsStabilization) {
+                                FilterChip(
+                                    selected = state.stabilization,
+                                    onClick = onStabilizationToggle,
+                                    colors = chipColors,
+                                    label = { Text(tr(R.string.stabilize), fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                tr(R.string.virtual_background),
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            OutlinedButton(
+                                onClick = onPickBackgroundImage,
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text(tr(R.string.pick_bg_photo), fontSize = 11.sp)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackgroundMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = state.backgroundMode == mode,
+                                    onClick = { onBackgroundSelected(mode) },
+                                    colors = chipColors,
+                                    label = { Text(backgroundModeLabel(mode), fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BackgroundMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = state.backgroundMode == mode,
-                        onClick = { onBackgroundSelected(mode) },
-                        label = { Text(backgroundModeLabel(mode), fontSize = 12.sp) }
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                WhiteBalance.entries.forEach { wb ->
-                    FilterChip(
-                        selected = state.whiteBalance == wb,
-                        onClick = { onWhiteBalanceSelected(wb) },
-                        label = { Text(whiteBalanceLabel(wb), fontSize = 12.sp) }
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = state.aeLock,
-                    onClick = onAeLockToggle,
-                    label = { Text(tr(R.string.ae_lock), fontSize = 12.sp) }
-                )
-                FilterChip(
-                    selected = state.awbLock,
-                    onClick = onAwbLockToggle,
-                    label = { Text(tr(R.string.awb_lock), fontSize = 12.sp) }
-                )
-                if (state.supportsStabilization) {
-                    FilterChip(
-                        selected = state.stabilization,
-                        onClick = onStabilizationToggle,
-                        label = { Text(tr(R.string.stabilize), fontSize = 12.sp) }
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = state.mirrorHorizontal,
-                    onClick = onMirrorHToggle,
-                    label = { Text(tr(R.string.mirror_h), fontSize = 12.sp) }
-                )
-                FilterChip(
-                    selected = state.mirrorVertical,
-                    onClick = onMirrorVToggle,
-                    label = { Text(tr(R.string.mirror_v), fontSize = 12.sp) }
-                )
-                FilterChip(
-                    selected = state.noiseSuppression,
-                    onClick = onNoiseSuppressionToggle,
-                    label = { Text(tr(R.string.noise_suppress), fontSize = 12.sp) }
-                )
-                FilterChip(
-                    selected = state.privacyPaused,
-                    onClick = onPrivacyToggle,
-                    label = { Text(tr(R.string.privacy_pause), fontSize = 12.sp) }
-                )
-            }
-
-            Text(
-                text = tr(R.string.brightness_fmt, String.format(Locale.US, "%+.2f", state.brightness)),
-                color = Color.White,
-                fontSize = 12.sp
-            )
-            Slider(
-                value = state.brightness,
-                onValueChange = onBrightnessChange,
-                valueRange = -0.5f..0.5f
-            )
-
-            Text(
-                text = tr(R.string.contrast_fmt, String.format(Locale.US, "%.2fx", state.contrast)),
-                color = Color.White,
-                fontSize = 12.sp
-            )
-            Slider(
-                value = state.contrast,
-                onValueChange = onContrastChange,
-                valueRange = 0.5f..1.8f
-            )
-
-            if (state.supportsManualFocus) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(tr(R.string.auto_focus), color = Color.White, fontSize = 13.sp)
-                    Switch(
-                        checked = !state.manualFocus,
-                        onCheckedChange = { isAuto -> onManualFocusToggle(!isAuto) }
-                    )
-                }
-                if (state.manualFocus) {
-                    Text(
-                        text = tr(R.string.focus_distance, String.format(Locale.US, "%.2f", state.focusDistance)),
-                        color = Color.White,
-                        fontSize = 12.sp
-                    )
-                    Slider(
-                        value = state.focusDistance,
-                        onValueChange = onFocusDistanceChange,
-                        valueRange = 0f..1f
-                    )
-                }
-            }
-
-            if (state.maxZoom > state.minZoom) {
-                Text(
-                    text = tr(R.string.zoom_label, String.format(Locale.US, "%.1fx", state.zoomRatio)),
-                    color = Color.White,
-                    fontSize = 12.sp
-                )
-                Slider(
-                    value = state.zoomRatio,
-                    onValueChange = onZoomChange,
-                    valueRange = state.minZoom..state.maxZoom
-                )
-            }
-
-            if (state.maxExposure > state.minExposure) {
-                Text(
-                    text = tr(R.string.exposure_label, state.exposureIndex),
-                    color = Color.White,
-                    fontSize = 12.sp
-                )
-                Slider(
-                    value = state.exposureIndex.toFloat(),
-                    onValueChange = { onExposureChange(it.toInt()) },
-                    valueRange = state.minExposure.toFloat()..state.maxExposure.toFloat()
-                )
             }
         }
     }

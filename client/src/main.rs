@@ -172,8 +172,65 @@ fn default_true() -> bool {
 const MAX_WIDTH: u32 = 7680;
 const MAX_HEIGHT: u32 = 4320;
 
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+pub(crate) fn resolve_bundled_tool_in_dir(dir: Option<&std::path::Path>, name: &str) -> PathBuf {
+    let bin_name = if cfg!(target_os = "windows") && !name.ends_with(".exe") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    if let Some(d) = dir {
+        let candidate = d.join(&bin_name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from(name)
+}
+
+pub(crate) fn resolve_bundled_tool(name: &str) -> PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    resolve_bundled_tool_in_dir(exe_dir.as_deref(), name)
+}
+
 pub(crate) fn build_http_agent() -> ureq::Agent {
     ureq::AgentBuilder::new().redirects(0).build()
+}
+
+pub(crate) fn http_get_stream(
+    url: &str,
+    token: Option<&str>,
+    io_timeout_secs: u64,
+) -> Result<ureq::Response, ureq::Error> {
+    // Use per-I/O timeouts instead of Request::timeout(), which caps total body read duration.
+    let timeout = Duration::from_secs(io_timeout_secs);
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(timeout)
+        .timeout_read(timeout)
+        .timeout_write(timeout)
+        .build();
+    let mut req = agent.get(url);
+    if let Some(t) = token {
+        if !t.is_empty() {
+            req = req.set("X-Auth-Token", t);
+        }
+    }
+    req.call()
 }
 
 pub(crate) fn validate_host(host: &str) -> Result<String, String> {
@@ -290,7 +347,7 @@ impl H264StreamReader {
             return Err(format!("Unsupported H.264 stream dimensions: {width}x{height}"));
         }
         let url = format!("{base_url}/h264");
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = hidden_command(resolve_bundled_tool("ffmpeg"));
         cmd.args(["-fflags", "nobuffer", "-flags", "low_delay"]);
         if let Some(t) = token {
             if !t.is_empty() {
@@ -330,7 +387,7 @@ impl Drop for H264StreamReader {
 
 pub(crate) fn setup_adb_forward(port: u16) -> Result<(), String> {
     let spec = format!("tcp:{port}");
-    let out = Command::new("adb")
+    let out = hidden_command("adb")
         .args(["forward", &spec, &spec])
         .output()
         .map_err(|e| format!("Failed to run adb: {e}"))?;
@@ -343,7 +400,7 @@ pub(crate) fn setup_adb_forward(port: u16) -> Result<(), String> {
 }
 
 pub(crate) fn detect_usb_device() -> bool {
-    Command::new("adb")
+    hidden_command("adb")
         .arg("devices")
         .output()
         .map(|out| {
@@ -461,7 +518,6 @@ pub(crate) fn upload_bg_image(
 }
 
 fn stream_mjpeg(
-    agent: &ureq::Agent,
     base_url: &str,
     fps: f64,
     backend: BackendChoice,
@@ -472,7 +528,7 @@ fn stream_mjpeg(
     chroma_bg: &mut Option<ChromaBackground>,
 ) -> Result<(), String> {
     let url = format!("{base_url}/video");
-    let resp = http_get(agent, &url, token, 10).map_err(|e| format_ureq_err(e, lang))?;
+    let resp = http_get_stream(&url, token, 10).map_err(|e| format_ureq_err(e, lang))?;
 
     let mut reader = MjpegReader::new(resp.into_reader());
     let mut frame_count: u64 = 0;
@@ -534,7 +590,7 @@ fn stream_h264_ffmpeg(
         .ok_or_else(|| "Frame buffer size overflow".to_string())?;
 
     let url = format!("{base_url}/h264");
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = hidden_command(resolve_bundled_tool("ffmpeg"));
     cmd.args(["-fflags", "nobuffer", "-flags", "low_delay"]);
     if let Some(t) = token {
         if !t.is_empty() {
@@ -727,7 +783,6 @@ fn main() {
             )
         } else {
             stream_mjpeg(
-                &agent,
                 &base_url,
                 args.fps,
                 args.backend,
@@ -759,7 +814,55 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_base_url, percent_encode, validate_host, validate_token};
+    use super::{build_base_url, http_get_stream, percent_encode, validate_host, validate_token};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn stream_request_does_not_timeout_after_total_duration() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut req_buf = [0u8; 512];
+            let _ = sock.read(&mut req_buf);
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nchunk1");
+            let _ = sock.flush();
+            thread::sleep(Duration::from_millis(700));
+            let _ = sock.write_all(b"chunk2");
+            let _ = sock.flush();
+            thread::sleep(Duration::from_millis(700));
+            let _ = sock.write_all(b"chunk3");
+            let _ = sock.flush();
+        });
+
+        let url = format!("http://{addr}/video");
+        let resp = http_get_stream(&url, None, 1).expect("stream connect");
+        let mut body = String::new();
+        resp.into_reader().read_to_string(&mut body).expect("stream body read");
+        assert_eq!(body, "chunk1chunk2chunk3");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn resolves_bundled_tool_before_path() {
+        let dir = std::env::temp_dir().join(format!("odc_tool_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let bin_name = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
+        let fake_bin = dir.join(bin_name);
+        std::fs::write(&fake_bin, b"stub").unwrap();
+
+        assert_eq!(super::resolve_bundled_tool_in_dir(Some(&dir), "ffmpeg"), fake_bin);
+        assert_eq!(
+            super::resolve_bundled_tool_in_dir(Some(&dir), "missing_tool"),
+            std::path::PathBuf::from("missing_tool")
+        );
+
+        let _ = std::fs::remove_file(&fake_bin);
+        let _ = std::fs::remove_dir(&dir);
+    }
 
     #[test]
     fn builds_expected_base_url() {

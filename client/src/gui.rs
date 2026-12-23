@@ -163,14 +163,15 @@ fn install_unicode_fonts(ctx: &egui::Context) {
 }
 
 pub(crate) fn run_gui(args: Args) -> Result<(), String> {
+    let ver = env!("CARGO_PKG_VERSION");
     let title = if cfg!(target_os = "macos") {
-        "Open Droid Cam — macOS Client"
+        format!("Open Droid Cam v{ver} — macOS Client")
     } else {
-        "Open Droid Cam — Windows Client"
+        format!("Open Droid Cam v{ver} — Windows Client")
     };
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1160.0, 740.0])
-        .with_min_inner_size([880.0, 580.0])
+        .with_inner_size([1200.0, 760.0])
+        .with_min_inner_size([920.0, 600.0])
         .with_title(title);
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
@@ -188,8 +189,141 @@ pub(crate) fn run_gui(args: Args) -> Result<(), String> {
     .map_err(|e| format!("GUI error: {e}"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InspectorTab {
+    Video,
+    Optics,
+    Effects,
+}
+
+#[derive(Clone, Copy)]
+struct ThemePalette {
+    canvas_bg: egui::Color32,
+    panel_bg: egui::Color32,
+    card_bg: egui::Color32,
+    input_bg: egui::Color32,
+    border: egui::Color32,
+    text: egui::Color32,
+    muted: egui::Color32,
+    accent: egui::Color32,
+    accent_soft: egui::Color32,
+    accent_text: egui::Color32,
+    success: egui::Color32,
+    success_soft: egui::Color32,
+    info: egui::Color32,
+    info_soft: egui::Color32,
+    danger: egui::Color32,
+    danger_soft: egui::Color32,
+}
+
+impl ThemePalette {
+    fn for_mode(dark: bool) -> Self {
+        if dark {
+            Self {
+                canvas_bg: egui::Color32::from_rgb(7, 9, 14),
+                panel_bg: egui::Color32::from_rgb(14, 17, 24),
+                card_bg: egui::Color32::from_rgb(21, 26, 36),
+                input_bg: egui::Color32::from_rgb(26, 33, 48),
+                border: egui::Color32::from_rgb(38, 48, 68),
+                text: egui::Color32::from_rgb(241, 245, 249),
+                muted: egui::Color32::from_rgb(148, 163, 184),
+                accent: egui::Color32::from_rgb(234, 88, 12),
+                accent_soft: egui::Color32::from_rgba_unmultiplied(234, 88, 12, 38),
+                accent_text: egui::Color32::from_rgb(253, 186, 116),
+                success: egui::Color32::from_rgb(74, 222, 128),
+                success_soft: egui::Color32::from_rgba_unmultiplied(34, 197, 94, 32),
+                info: egui::Color32::from_rgb(56, 189, 248),
+                info_soft: egui::Color32::from_rgba_unmultiplied(56, 189, 248, 30),
+                danger: egui::Color32::from_rgb(248, 113, 113),
+                danger_soft: egui::Color32::from_rgba_unmultiplied(239, 68, 68, 32),
+            }
+        } else {
+            Self {
+                canvas_bg: egui::Color32::from_rgb(226, 232, 240),
+                panel_bg: egui::Color32::from_rgb(248, 250, 252),
+                card_bg: egui::Color32::from_rgb(255, 255, 255),
+                input_bg: egui::Color32::from_rgb(241, 245, 249),
+                border: egui::Color32::from_rgb(203, 213, 225),
+                text: egui::Color32::from_rgb(15, 23, 42),
+                muted: egui::Color32::from_rgb(71, 85, 105),
+                accent: egui::Color32::from_rgb(234, 88, 12),
+                accent_soft: egui::Color32::from_rgba_unmultiplied(234, 88, 12, 26),
+                accent_text: egui::Color32::from_rgb(194, 65, 12),
+                success: egui::Color32::from_rgb(21, 128, 61),
+                success_soft: egui::Color32::from_rgba_unmultiplied(22, 163, 74, 24),
+                info: egui::Color32::from_rgb(3, 105, 161),
+                info_soft: egui::Color32::from_rgba_unmultiplied(2, 132, 199, 22),
+                danger: egui::Color32::from_rgb(220, 38, 38),
+                danger_soft: egui::Color32::from_rgba_unmultiplied(220, 38, 38, 22),
+            }
+        }
+    }
+}
+
+fn apply_theme(ctx: &egui::Context, dark: bool) {
+    let p = ThemePalette::for_mode(dark);
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = p.panel_bg;
+    visuals.window_fill = p.card_bg;
+    visuals.extreme_bg_color = p.input_bg;
+    visuals.faint_bg_color = p.card_bg;
+    visuals.window_rounding = egui::Rounding::same(12.0);
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, p.border);
+    visuals.widgets.noninteractive.bg_fill = p.card_bg;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, p.border);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
+    visuals.widgets.inactive.bg_fill = p.input_bg;
+    visuals.widgets.inactive.weak_bg_fill = p.input_bg;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, p.border);
+    visuals.widgets.inactive.rounding = egui::Rounding::same(7.0);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
+    visuals.widgets.hovered.rounding = egui::Rounding::same(7.0);
+    visuals.widgets.active.bg_fill = p.accent;
+    visuals.widgets.active.rounding = egui::Rounding::same(7.0);
+    visuals.selection.bg_fill = p.accent_soft;
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, p.accent);
+    ctx.set_visuals(visuals);
+}
+
+fn card_frame(p: ThemePalette) -> egui::Frame {
+    egui::Frame::none()
+        .fill(p.card_bg)
+        .stroke(egui::Stroke::new(1.0_f32, p.border))
+        .rounding(egui::Rounding::same(10.0))
+        .inner_margin(egui::Margin::same(10.0))
+}
+
+fn pill_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    p: ThemePalette,
+    danger: bool,
+) -> egui::Response {
+    let (fill, stroke, text_col) = if active {
+        if danger {
+            (p.danger_soft, p.danger, p.danger)
+        } else {
+            (p.accent_soft, p.accent, p.accent_text)
+        }
+    } else {
+        (p.input_bg, p.border, p.text)
+    };
+    let btn = egui::Button::new(egui::RichText::new(label).size(12.0).color(text_col))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0_f32, stroke))
+        .rounding(egui::Rounding::same(7.0));
+    ui.add(btn)
+}
+
 struct OpenDroidCamApp {
     lang: ClientLang,
+    dark_mode: bool,
+    inspector_tab: InspectorTab,
     host: String,
     port_text: String,
     token: String,
@@ -197,6 +331,7 @@ struct OpenDroidCamApp {
     enable_vcam: bool,
     backend: BackendChoice,
     target_vcam_fps: f64,
+    sync_vcam_fps: bool,
     chroma_bg_path: Option<PathBuf>,
 
     // Editable local mirrors synced from PhoneStatus
@@ -212,6 +347,8 @@ struct OpenDroidCamApp {
     preview_tex: Option<egui::TextureHandle>,
     mobile_qr_tex: Option<egui::TextureHandle>,
     show_qr_modal: bool,
+    pin_modal_device: Option<DiscoveredDevice>,
+    pin_modal_input: String,
     update_info: Arc<Mutex<Option<UpdateInfo>>>,
     checking_update: Arc<AtomicBool>,
     updating: Arc<AtomicBool>,
@@ -222,16 +359,15 @@ struct OpenDroidCamApp {
 impl OpenDroidCamApp {
     fn new(cc: &eframe::CreationContext<'_>, args: Args) -> Self {
         install_unicode_fonts(&cc.egui_ctx);
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = egui::Color32::from_rgb(9, 13, 22);
-        visuals.window_fill = egui::Color32::from_rgb(17, 24, 39);
-        visuals.extreme_bg_color = egui::Color32::from_rgb(15, 23, 42);
-        cc.egui_ctx.set_visuals(visuals);
+        let dark_mode = true;
+        apply_theme(&cc.egui_ctx, dark_mode);
 
         let mobile_qr_tex = build_play_qr_texture(&cc.egui_ctx);
 
         let app = Self {
             lang: args.lang,
+            dark_mode,
+            inspector_tab: InspectorTab::Video,
             host: args.ip.unwrap_or_default(),
             port_text: args.port.to_string(),
             token: args.token.unwrap_or_default(),
@@ -239,6 +375,7 @@ impl OpenDroidCamApp {
             enable_vcam: !cfg!(target_os = "macos"),
             backend: args.backend,
             target_vcam_fps: args.fps,
+            sync_vcam_fps: true,
             chroma_bg_path: args.chroma_bg,
             zoom_val: 1.0,
             exposure_val: 0,
@@ -251,6 +388,8 @@ impl OpenDroidCamApp {
             preview_tex: None,
             mobile_qr_tex,
             show_qr_modal: false,
+            pin_modal_device: None,
+            pin_modal_input: String::new(),
             update_info: Arc::new(Mutex::new(None)),
             checking_update: Arc::new(AtomicBool::new(false)),
             updating: Arc::new(AtomicBool::new(false)),
@@ -670,7 +809,8 @@ fn run_stream_worker(
         }
     } else {
         let video_url = format!("{base_url}/video");
-        let resp = http_get(&agent, &video_url, token, 10).map_err(|e| format!("HTTP error: {e}"))?;
+        let resp =
+            crate::http_get_stream(&video_url, token, 10).map_err(|e| format!("HTTP error: {e}"))?;
         let mut reader = MjpegReader::new(resp.into_reader());
         shared.set_message("MJPEG Live");
 
@@ -699,6 +839,7 @@ impl eframe::App for OpenDroidCamApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let p = ThemePalette::for_mode(self.dark_mode);
         let is_streaming = self.shared.streaming.load(Ordering::SeqCst);
         let is_scanning = self.shared.scanning.load(Ordering::SeqCst);
 
@@ -709,7 +850,7 @@ impl eframe::App for OpenDroidCamApp {
             self.poll_status_async(ctx);
         }
 
-        // Sync local sliders when status updates
+        // Sync local sliders (and optionally PC FPS) when status updates
         let status_snapshot = self.shared.status.lock().ok().and_then(|g| g.clone());
         if let Some(st) = &status_snapshot {
             self.zoom_val = st.zoom;
@@ -718,6 +859,9 @@ impl eframe::App for OpenDroidCamApp {
             self.bitrate_val = st.bitrate.clamp(2, 25);
             self.brightness_val = st.brightness.clamp(-0.5, 0.5);
             self.contrast_val = st.contrast.clamp(0.5, 1.8);
+            if self.sync_vcam_fps && st.target_fps > 0 {
+                self.target_vcam_fps = (st.target_fps as f64).clamp(15.0, 60.0);
+            }
         }
 
         // Upload newest preview frame to GPU texture
@@ -745,496 +889,997 @@ impl eframe::App for OpenDroidCamApp {
         let info_msg = self.shared.message.lock().map(|m| m.clone()).unwrap_or_default();
 
         // Top Bar
-        egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.heading(egui::RichText::new("Open Droid Cam").strong().color(egui::Color32::WHITE));
-                let subtitle = if cfg!(target_os = "macos") {
-                    "macOS FFmpeg Client"
-                } else {
-                    "Windows Virtual Webcam"
-                };
-                ui.label(egui::RichText::new(subtitle).small().color(egui::Color32::from_rgb(148, 163, 184)));
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let lang_label = match self.lang {
-                        ClientLang::En => "EN | VI",
-                        ClientLang::Vi => "VI | EN",
-                    };
-                    if ui.button(lang_label).clicked() {
-                        self.lang = match self.lang {
-                            ClientLang::En => ClientLang::Vi,
-                            ClientLang::Vi => ClientLang::En,
-                        };
-                    }
-
-                    if ui.button(self.t("App QR", "QR App")).clicked() {
-                        self.show_qr_modal = !self.show_qr_modal;
-                    }
-
-                    let pending_update = self.update_info.lock().ok().and_then(|g| g.clone());
-                    let is_checking = self.checking_update.load(Ordering::SeqCst);
-                    let is_updating = self.updating.load(Ordering::SeqCst);
-                    if let Some(up) = pending_update {
-                        let btn = egui::Button::new(
-                            egui::RichText::new(format!("Update {}", up.latest_version))
-                                .strong()
-                                .color(egui::Color32::WHITE),
-                        )
-                        .fill(egui::Color32::from_rgb(22, 163, 74));
-                        if ui.add_enabled(!is_updating, btn).clicked() {
-                            self.trigger_install_update(ctx, up);
-                        }
-                    } else {
-                        let lbl = if is_checking {
-                            self.t("Checking...", "Đang kiểm...")
-                        } else {
-                            self.t("Check Update", "Kiểm tra cập nhật")
-                        };
-                        if ui.add_enabled(!is_checking, egui::Button::new(lbl)).clicked() {
-                            self.trigger_update_check(ctx, false);
-                        }
-                    }
-
-                    let (badge_text, badge_color) = if is_streaming && metrics.vcam_active {
-                        ("LIVE + VirtualCam", egui::Color32::from_rgb(34, 197, 94))
-                    } else if is_streaming {
-                        ("LIVE Preview", egui::Color32::from_rgb(56, 189, 248))
-                    } else {
-                        ("Idle", egui::Color32::from_rgb(148, 163, 184))
-                    };
-                    ui.colored_label(badge_color, format!("● {badge_text}"));
-                });
-            });
-            if let Some(up_msg) = self.update_status.lock().ok().and_then(|g| g.clone()) {
-                ui.label(egui::RichText::new(up_msg).small().color(egui::Color32::from_rgb(125, 211, 252)));
-            }
-            ui.add_space(4.0);
-        });
-
-        // Left Panel: Auto-Discovery & Connection
-        egui::SidePanel::left("left_panel")
-            .resizable(true)
-            .default_width(275.0)
-            .min_width(240.0)
+        egui::TopBottomPanel::top("top_bar")
+            .frame(
+                egui::Frame::none()
+                    .fill(p.panel_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                    .inner_margin(egui::Margin::symmetric(14.0, 9.0)),
+            )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.strong(self.t("Discovered Devices", "Thiết bị đang phát"));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let btn_text = if is_scanning {
-                                self.t("Scanning...", "Đang quét...")
-                            } else {
-                                self.t("Scan", "Quét lại")
-                            };
-                            if ui.add_enabled(!is_scanning, egui::Button::new(btn_text)).clicked() {
-                                self.trigger_scan(ctx);
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    // Brand title (clean, no subtitle badge or version)
+                    ui.label(
+                        egui::RichText::new("Open Droid Cam")
+                            .size(16.0)
+                            .strong()
+                            .color(p.text),
+                    );
 
-                    let devices = self.shared.devices.lock().map(|d| d.clone()).unwrap_or_default();
-                    if devices.is_empty() {
-                        ui.label(
-                            egui::RichText::new(if is_scanning {
-                                self.t("Searching USB & LAN...", "Đang dò USB & Wi-Fi...")
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let lang_label = match self.lang {
+                            ClientLang::En => "EN | VI",
+                            ClientLang::Vi => "VI | EN",
+                        };
+                        if ui.button(lang_label).clicked() {
+                            self.lang = match self.lang {
+                                ClientLang::En => ClientLang::Vi,
+                                ClientLang::Vi => ClientLang::En,
+                            };
+                        }
+
+                        // Dark / Light mode toggle
+                        let theme_label = if self.dark_mode {
+                            self.t("Light", "Sáng")
+                        } else {
+                            self.t("Dark", "Tối")
+                        };
+                        if ui.button(theme_label).clicked() {
+                            self.dark_mode = !self.dark_mode;
+                            apply_theme(ctx, self.dark_mode);
+                        }
+
+                        if ui.button(self.t("App QR", "QR App")).clicked() {
+                            self.show_qr_modal = !self.show_qr_modal;
+                        }
+
+                        let pending_update = self.update_info.lock().ok().and_then(|g| g.clone());
+                        let is_checking = self.checking_update.load(Ordering::SeqCst);
+                        let is_updating = self.updating.load(Ordering::SeqCst);
+                        if let Some(up) = pending_update {
+                            let btn = egui::Button::new(
+                                egui::RichText::new(format!("Update {}", up.latest_version))
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(22, 163, 74))
+                            .rounding(egui::Rounding::same(7.0));
+                            if ui.add_enabled(!is_updating, btn).clicked() {
+                                self.trigger_install_update(ctx, up);
+                            }
+                        } else {
+                            let lbl = if is_checking {
+                                self.t("Checking...", "Đang kiểm...")
                             } else {
-                                self.t("No devices found yet. Ensure app is streaming.", "Chưa thấy thiết bị. Hãy mở app trên điện thoại.")
-                            })
-                            .small()
-                            .color(egui::Color32::from_rgb(148, 163, 184)),
-                        );
-                    } else {
-                        for dev in devices {
-                            let selected = self.host == dev.host && self.parsed_port() == dev.port;
-                            if ui.selectable_label(selected, dev.display_label()).clicked() {
-                                self.host = dev.host.clone();
-                                self.port_text = dev.port.to_string();
-                                self.poll_status_async(ctx);
+                                self.t("Check Update", "Kiểm tra cập nhật")
+                            };
+                            if ui.add_enabled(!is_checking, egui::Button::new(lbl)).clicked() {
+                                self.trigger_update_check(ctx, false);
                             }
                         }
-                    }
 
-                    ui.separator();
-                    ui.strong(self.t("Connection", "Kết nối"));
-                    ui.add_space(4.0);
-
-                    egui::Grid::new("conn_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        ui.label(self.t("Host / IP:", "Địa chỉ IP:"));
-                        ui.add(egui::TextEdit::singleline(&mut self.host).hint_text("192.168.1.50 / 127.0.0.1"));
-                        ui.end_row();
-
-                        ui.label(self.t("Port:", "Cổng:"));
-                        ui.add(egui::TextEdit::singleline(&mut self.port_text).desired_width(80.0));
-                        ui.end_row();
-
-                        ui.label(self.t("PIN / Token:", "Mã PIN:"));
-                        let pin_hint = self.t("Optional", "Nếu có").to_string();
-                        ui.add(egui::TextEdit::singleline(&mut self.token).password(true).hint_text(pin_hint));
-                        ui.end_row();
-                    });
-
-                    ui.add_space(6.0);
-                    let h264_lbl = self.t("Use H.264 (via ffmpeg)", "Dùng H.264 (qua ffmpeg)").to_string();
-                    let vcam_lbl = if cfg!(target_os = "macos") {
-                        self.t("Open FFmpeg Window (ffplay)", "Mở cửa sổ FFmpeg (ffplay)")
-                    } else {
-                        self.t("Output to Virtual Webcam", "Xuất ra Virtual Webcam")
-                    }
-                    .to_string();
-                    ui.checkbox(&mut self.use_h264, h264_lbl);
-                    ui.checkbox(&mut self.enable_vcam, vcam_lbl);
-
-                    ui.horizontal(|ui| {
-                        ui.label(self.t("Backend:", "Backend:"));
-                        egui::ComboBox::from_id_salt("backend_combo")
-                            .selected_text(format!("{:?}", self.backend))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.backend, BackendChoice::Auto, "Auto");
-                                #[cfg(not(target_os = "macos"))]
-                                {
-                                    ui.selectable_value(&mut self.backend, BackendChoice::Obs, "OBS");
-                                    ui.selectable_value(&mut self.backend, BackendChoice::Mf, "MediaFoundation");
-                                }
-                                ui.selectable_value(&mut self.backend, BackendChoice::Ffplay, "FFplay (FFmpeg)");
+                        // Status Pill
+                        let (badge_text, badge_color, badge_bg) = if is_streaming && metrics.vcam_active {
+                            let label = if cfg!(target_os = "macos") {
+                                "LIVE + FFplay"
+                            } else {
+                                "LIVE + VirtualCam"
+                            };
+                            (label, p.success, p.success_soft)
+                        } else if is_streaming {
+                            ("LIVE Preview", p.info, p.info_soft)
+                        } else {
+                            (self.t("Standby", "Chờ kết nối"), p.muted, p.input_bg)
+                        };
+                        egui::Frame::none()
+                            .fill(badge_bg)
+                            .stroke(egui::Stroke::new(1.0_f32, badge_color))
+                            .rounding(egui::Rounding::same(99.0))
+                            .inner_margin(egui::Margin::symmetric(10.0, 3.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("● {badge_text}"))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(badge_color),
+                                );
                             });
                     });
+                });
+                if let Some(up_msg) = self.update_status.lock().ok().and_then(|g| g.clone()) {
+                    ui.add_space(2.0);
+                    ui.label(egui::RichText::new(up_msg).small().color(p.info));
+                }
+            });
 
-                    ui.horizontal(|ui| {
-                        ui.label("PC FPS:");
-                        ui.add(egui::Slider::new(&mut self.target_vcam_fps, 15.0..=60.0).step_by(1.0));
-                    });
-
-                    ui.horizontal(|ui| {
-                        if ui.button(self.t("PC Chroma BG...", "Nền Chroma PC...")).clicked() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Images", &["png", "jpg", "jpeg"])
-                                .pick_file()
-                            {
-                                self.chroma_bg_path = Some(path);
-                            }
-                        }
-                        if self.chroma_bg_path.is_some() && ui.button("✕").clicked() {
-                            self.chroma_bg_path = None;
-                        }
-                    });
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+        // Left Panel: Devices, Connection & Output with Pinned CTA Footer
+        egui::SidePanel::left("left_panel")
+            .resizable(true)
+            .default_width(292.0)
+            .min_width(260.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(p.panel_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                    .inner_margin(egui::Margin::same(10.0)),
+            )
+            .show(ctx, |ui| {
+                // Pinned CTA Footer at bottom of left panel
+                egui::TopBottomPanel::bottom("left_cta_footer")
+                    .frame(
+                        egui::Frame::none()
+                            .fill(p.panel_bg)
+                            .inner_margin(egui::Margin {
+                                left: 0.0,
+                                right: 0.0,
+                                top: 8.0,
+                                bottom: 0.0,
+                            }),
+                    )
+                    .show_inside(ui, |ui| {
                         if !is_streaming {
                             let start_btn = egui::Button::new(
-                                egui::RichText::new(self.t("▶ Start Stream", "▶ Bắt đầu phát")).strong().color(egui::Color32::WHITE),
+                                egui::RichText::new(self.t("▶ Start Stream", "▶ Bắt đầu phát"))
+                                    .size(13.5)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
                             )
-                            .fill(egui::Color32::from_rgb(234, 88, 12));
-                            if ui.add_sized([ui.available_width(), 34.0], start_btn).clicked() {
+                            .fill(p.accent)
+                            .rounding(egui::Rounding::same(9.0));
+                            if ui.add_sized([ui.available_width(), 38.0], start_btn).clicked() {
                                 self.start_stream(ctx);
                             }
                         } else {
                             let stop_btn = egui::Button::new(
-                                egui::RichText::new(self.t("■ Stop Stream", "■ Dừng phát")).strong().color(egui::Color32::WHITE),
+                                egui::RichText::new(self.t("■ Stop Stream", "■ Dừng phát"))
+                                    .size(13.5)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
                             )
-                            .fill(egui::Color32::from_rgb(220, 38, 38));
-                            if ui.add_sized([ui.available_width(), 34.0], stop_btn).clicked() {
+                            .fill(egui::Color32::from_rgb(220, 38, 38))
+                            .rounding(egui::Rounding::same(9.0));
+                            if ui.add_sized([ui.available_width(), 38.0], stop_btn).clicked() {
                                 self.stop_stream();
                             }
                         }
+
+                        if let Some(err) = &error_msg {
+                            ui.add_space(6.0);
+                            egui::Frame::none()
+                                .fill(p.danger_soft)
+                                .stroke(egui::Stroke::new(1.0_f32, p.danger))
+                                .rounding(egui::Rounding::same(7.0))
+                                .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new(err).small().color(p.danger));
+                                });
+                        } else if !info_msg.is_empty() {
+                            ui.add_space(6.0);
+                            egui::Frame::none()
+                                .fill(p.info_soft)
+                                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                                .rounding(egui::Rounding::same(7.0))
+                                .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new(&info_msg).small().color(p.info));
+                                });
+                        }
                     });
 
-                    if !info_msg.is_empty() {
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(&info_msg).small().color(egui::Color32::from_rgb(56, 189, 248)));
-                    }
-                    if let Some(err) = &error_msg {
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new(err).small().color(egui::Color32::from_rgb(248, 113, 113)));
-                    }
-                });
-            });
-
-        // Right Panel: Phone Camera & Stream Parameters
-        egui::SidePanel::right("right_panel")
-            .resizable(true)
-            .default_width(290.0)
-            .min_width(250.0)
-            .show(ctx, |ui| {
+                // Scrollable Cards above CTA
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(6.0);
-                    ui.strong(self.t("Camera & Stream Controls", "Chỉnh thông số Camera"));
-                    ui.add_space(4.0);
-
-                    let Some(st) = status_snapshot.as_ref() else {
-                        ui.label(
-                            egui::RichText::new(self.t(
-                                "Select or connect to a phone to adjust parameters.",
-                                "Chọn hoặc kết nối điện thoại để chỉnh thông số.",
-                            ))
-                            .small()
-                            .color(egui::Color32::from_rgb(148, 163, 184)),
-                        );
-                        return;
-                    };
-
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Phone: {} • {} FPS • Bat {}%",
-                            st.resolution, st.target_fps, st.battery
-                        ))
-                        .small()
-                        .color(egui::Color32::from_rgb(74, 222, 128)),
-                    );
-                    ui.separator();
-
-                    // Resolution
-                    ui.label(self.t("Resolution:", "Độ phân giải:"));
-                    ui.horizontal_wrapped(|ui| {
-                        for res in ["480p", "720p", "1080p", "4K"] {
-                            if ui.selectable_label(st.resolution.eq_ignore_ascii_case(res), res).clicked() {
-                                self.send_ctl_async(ctx, "resolution", Some(res));
-                            }
-                        }
-                    });
-
-                    // FPS
-                    ui.label(self.t("Target FPS:", "FPS mục tiêu:"));
-                    ui.horizontal_wrapped(|ui| {
-                        for f in [15u32, 24, 30, 60] {
-                            if ui.selectable_label(st.target_fps == f, format!("{f}")).clicked() {
-                                self.send_ctl_async(ctx, "fps", Some(&f.to_string()));
-                            }
-                        }
-                    });
-
-                    // Orientation
-                    ui.label(self.t("Orientation:", "Hướng xoay:"));
-                    ui.horizontal_wrapped(|ui| {
-                        for ori in ["Auto", "Portrait", "Landscape"] {
-                            if ui.selectable_label(st.orientation.eq_ignore_ascii_case(ori), ori).clicked() {
-                                self.send_ctl_async(ctx, "orientation", Some(ori));
-                            }
-                        }
-                    });
-
-                    ui.add_space(4.0);
-                    if ui.button(self.t("Switch Camera (Front/Back)", "Đổi Camera (Trước/Sau)")).clicked() {
-                        self.send_ctl_async(ctx, "switch_camera", None);
-                    }
-
-                    ui.separator();
-                    ui.strong(self.t("AI Virtual Background", "Nền ảo AI"));
-                    ui.horizontal_wrapped(|ui| {
-                        for bg in ["off", "blur", "green", "office", "studio", "sunset", "custom"] {
-                            if ui.selectable_label(st.bg_mode.eq_ignore_ascii_case(bg), bg).clicked() {
-                                self.send_ctl_async(ctx, "bg", Some(bg));
-                            }
-                        }
-                    });
-                    if ui.button(self.t("Upload Custom BG...", "Tải ảnh nền lên...")).clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Images", &["png", "jpg", "jpeg"])
-                            .pick_file()
-                        {
-                            self.upload_custom_bg_async(ctx, path);
-                        }
-                    }
-
-                    ui.separator();
-                    ui.strong(self.t("Optics & Quality", "Quang học & Chất lượng"));
-
-                    // Zoom
-                    let max_z = st.max_zoom.max(1.1);
-                    let min_z = st.min_zoom.min(1.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Zoom:");
-                        let resp = ui.add(egui::Slider::new(&mut self.zoom_val, min_z..=max_z).fixed_decimals(2));
-                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
-                            self.send_ctl_async(ctx, "zoom", Some(&format!("{:.2}", self.zoom_val)));
-                        }
-                    });
-
-                    // Exposure
-                    if st.max_exposure > st.min_exposure {
+                    // Card 1: Discovered Devices
+                    card_frame(p).show(ui, |ui| {
+                        let devices = self.shared.devices.lock().map(|d| d.clone()).unwrap_or_default();
                         ui.horizontal(|ui| {
-                            ui.label(self.t("Exposure:", "Phơi sáng:"));
-                            let resp = ui.add(egui::Slider::new(&mut self.exposure_val, st.min_exposure..=st.max_exposure));
-                            if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
-                                self.send_ctl_async(ctx, "exposure", Some(&self.exposure_val.to_string()));
+                            ui.label(
+                                egui::RichText::new(self.t("DISCOVERED DEVICES", "THIẾT BỊ ĐANG PHÁT"))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.muted),
+                            );
+                            if !devices.is_empty() {
+                                egui::Frame::none()
+                                    .fill(p.info_soft)
+                                    .rounding(egui::Rounding::same(99.0))
+                                    .inner_margin(egui::Margin::symmetric(6.0, 1.0))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new(devices.len().to_string())
+                                                .size(11.0)
+                                                .strong()
+                                                .color(p.info),
+                                        );
+                                    });
                             }
-                        });
-                    }
-
-                    // JPEG Quality
-                    ui.horizontal(|ui| {
-                        ui.label(self.t("JPEG Qual:", "Chất lượng:"));
-                        let resp = ui.add(egui::Slider::new(&mut self.quality_val, 40..=95));
-                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
-                            self.send_ctl_async(ctx, "quality", Some(&self.quality_val.to_string()));
-                        }
-                    });
-
-                    // H264 Bitrate
-                    ui.horizontal(|ui| {
-                        ui.label("H.264 Mbps:");
-                        let resp = ui.add(egui::Slider::new(&mut self.bitrate_val, 2..=25));
-                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
-                            self.send_ctl_async(ctx, "bitrate", Some(&self.bitrate_val.to_string()));
-                        }
-                    });
-
-                    // Brightness & Contrast
-                    ui.horizontal(|ui| {
-                        ui.label(self.t("Brightness:", "Độ sáng:"));
-                        let resp = ui.add(egui::Slider::new(&mut self.brightness_val, -0.5..=0.5).fixed_decimals(2));
-                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
-                            self.send_ctl_async(ctx, "brightness", Some(&format!("{:.2}", self.brightness_val)));
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(self.t("Contrast:", "Tương phản:"));
-                        let resp = ui.add(egui::Slider::new(&mut self.contrast_val, 0.5..=1.8).fixed_decimals(2));
-                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
-                            self.send_ctl_async(ctx, "contrast", Some(&format!("{:.2}", self.contrast_val)));
-                        }
-                    });
-
-                    // White Balance
-                    ui.horizontal(|ui| {
-                        ui.label(self.t("White Bal:", "Cân bằng trắng:"));
-                        egui::ComboBox::from_id_salt("wb_combo")
-                            .selected_text(&st.wb)
-                            .show_ui(ui, |ui| {
-                                for wb in ["auto", "daylight", "cloudy", "tungsten", "fluorescent"] {
-                                    if ui.selectable_label(st.wb.eq_ignore_ascii_case(wb), wb).clicked() {
-                                        self.send_ctl_async(ctx, "wb", Some(wb));
-                                    }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let btn_text = if is_scanning {
+                                    self.t("Scanning...", "Đang quét...")
+                                } else {
+                                    self.t("Scan Devices", "Quét thiết bị")
+                                };
+                                if ui.add_enabled(!is_scanning, egui::Button::new(btn_text)).clicked() {
+                                    self.trigger_scan(ctx);
                                 }
                             });
-                    });
+                        });
+                        ui.add_space(6.0);
 
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.selectable_label(st.torch, self.t("Flash", "Đèn flash")).clicked() {
-                            self.send_ctl_async(ctx, "torch", Some(if st.torch { "0" } else { "1" }));
-                        }
-                        if ui.selectable_label(st.mic, "Mic").clicked() {
-                            self.send_ctl_async(ctx, "mic", Some(if st.mic { "0" } else { "1" }));
-                        }
-                        if ui.selectable_label(st.ae_lock, "AE Lock").clicked() {
-                            self.send_ctl_async(ctx, "ae_lock", Some(if st.ae_lock { "0" } else { "1" }));
-                        }
-                        if ui.selectable_label(st.awb_lock, "AWB Lock").clicked() {
-                            self.send_ctl_async(ctx, "awb_lock", Some(if st.awb_lock { "0" } else { "1" }));
-                        }
-                        if st.supports_stabilization
-                            && ui.selectable_label(st.stabilization, self.t("Stabilize", "Chống rung")).clicked()
-                        {
-                            self.send_ctl_async(ctx, "stabilization", Some(if st.stabilization { "0" } else { "1" }));
-                        }
-                        if ui.selectable_label(st.blackout, "OLED Off").clicked() {
-                            self.send_ctl_async(ctx, "blackout", Some(if st.blackout { "0" } else { "1" }));
-                        }
-                        if ui.selectable_label(st.mirror_h, self.t("Mirror H", "Lật ngang")).clicked() {
-                            self.send_ctl_async(ctx, "mirror_h", Some(if st.mirror_h { "0" } else { "1" }));
-                        }
-                        if ui.selectable_label(st.mirror_v, self.t("Flip V", "Lật dọc")).clicked() {
-                            self.send_ctl_async(ctx, "mirror_v", Some(if st.mirror_v { "0" } else { "1" }));
-                        }
-                        if ui.selectable_label(st.noise_suppression, self.t("Noise Supp", "Khử ồn")).clicked() {
-                            self.send_ctl_async(ctx, "noise_suppression", Some(if st.noise_suppression { "0" } else { "1" }));
-                        }
-                        if ui.selectable_label(st.privacy_paused, self.t("Privacy", "Tạm ẩn")).clicked() {
-                            self.send_ctl_async(ctx, "privacy", Some(if st.privacy_paused { "0" } else { "1" }));
+                        if devices.is_empty() {
+                            ui.label(
+                                egui::RichText::new(if is_scanning {
+                                    self.t("Searching USB & LAN...", "Đang dò USB & Wi-Fi...")
+                                } else {
+                                    self.t(
+                                        "No devices found yet. Open the Android app to broadcast.",
+                                        "Chưa thấy thiết bị. Hãy mở app trên điện thoại.",
+                                    )
+                                })
+                                .small()
+                                .color(p.muted),
+                            );
+                        } else {
+                            let mut double_clicked_dev: Option<DiscoveredDevice> = None;
+                            for (idx, dev) in devices.iter().enumerate() {
+                                let selected = self.host == dev.host && self.parsed_port() == dev.port;
+                                let card_fill = if selected { p.accent_soft } else { p.input_bg };
+                                let card_stroke = if selected { p.accent } else { p.border };
+                                let frame_resp = egui::Frame::none()
+                                    .fill(card_fill)
+                                    .stroke(egui::Stroke::new(1.0_f32, card_stroke))
+                                    .rounding(egui::Rounding::same(8.0))
+                                    .inner_margin(egui::Margin::symmetric(9.0, 7.0))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            let (kind, k_col, k_bg) = if dev.is_usb {
+                                                ("USB", p.success, p.success_soft)
+                                            } else {
+                                                ("Wi-Fi", p.info, p.info_soft)
+                                            };
+                                            egui::Frame::none()
+                                                .fill(k_bg)
+                                                .rounding(egui::Rounding::same(4.0))
+                                                .inner_margin(egui::Margin::symmetric(5.0, 1.0))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(kind)
+                                                            .size(10.5)
+                                                            .strong()
+                                                            .color(k_col),
+                                                    );
+                                                });
+                                            let name = if dev.device_name.is_empty() {
+                                                dev.host.as_str()
+                                            } else {
+                                                dev.device_name.as_str()
+                                            };
+                                            ui.label(egui::RichText::new(name).size(12.5).strong().color(p.text));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if dev.auth_required {
+                                                    ui.label(
+                                                        egui::RichText::new("PIN")
+                                                            .size(10.5)
+                                                            .strong()
+                                                            .color(p.accent_text),
+                                                    );
+                                                } else if dev.battery > 0 {
+                                                    ui.label(
+                                                        egui::RichText::new(format!("{}%", dev.battery))
+                                                            .size(11.0)
+                                                            .monospace()
+                                                            .color(p.success),
+                                                    );
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(2.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!("{}:{}", dev.host, dev.port))
+                                                    .size(11.0)
+                                                    .monospace()
+                                                    .color(p.muted),
+                                            );
+                                            if !dev.resolution.is_empty() {
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(&dev.resolution)
+                                                                .size(11.0)
+                                                                .monospace()
+                                                                .color(p.muted),
+                                                        );
+                                                    },
+                                                );
+                                            }
+                                        });
+                                    })
+                                    .response;
+
+                                let interact = ui.interact(
+                                    frame_resp.rect,
+                                    egui::Id::new(("dev_card", idx, &dev.host, dev.port)),
+                                    egui::Sense::click(),
+                                );
+                                if interact.double_clicked() {
+                                    double_clicked_dev = Some(dev.clone());
+                                } else if interact.clicked() {
+                                    self.host = dev.host.clone();
+                                    self.port_text = dev.port.to_string();
+                                    self.poll_status_async(ctx);
+                                }
+                                ui.add_space(4.0);
+                            }
+
+                            ui.label(
+                                egui::RichText::new(self.t(
+                                    "Tip: Double-click a device to connect",
+                                    "Mẹo: Nháy đúp vào thiết bị để kết nối ngay",
+                                ))
+                                .size(10.5)
+                                .color(p.muted),
+                            );
+
+                            if let Some(dev) = double_clicked_dev {
+                                self.host = dev.host.clone();
+                                self.port_text = dev.port.to_string();
+                                if dev.auth_required && self.token.trim().is_empty() {
+                                    self.pin_modal_input.clear();
+                                    self.pin_modal_device = Some(dev);
+                                } else {
+                                    if is_streaming {
+                                        self.stop_stream();
+                                    }
+                                    self.start_stream(ctx);
+                                }
+                            }
                         }
                     });
 
                     ui.add_space(8.0);
-                    if ui.button(self.t("Reset Camera Defaults", "Khôi phục mặc định")).clicked() {
-                        self.send_ctl_async(ctx, "reset", None);
+
+                    // Card 2: Connection
+                    card_frame(p).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(self.t("CONNECTION", "KẾT NỐI"))
+                                .size(11.0)
+                                .strong()
+                                .color(p.muted),
+                        );
+                        ui.add_space(6.0);
+
+                        ui.horizontal(|ui| {
+                            let total_w = ui.available_width();
+                            let port_w = 68.0;
+                            let host_w = (total_w - port_w - 8.0).max(110.0);
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new(self.t("Host / IP", "Địa chỉ IP")).size(11.0).color(p.muted));
+                                ui.add_sized(
+                                    [host_w, 26.0],
+                                    egui::TextEdit::singleline(&mut self.host)
+                                        .hint_text("192.168.1.50"),
+                                );
+                            });
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new(self.t("Port", "Cổng")).size(11.0).color(p.muted));
+                                ui.add_sized(
+                                    [port_w, 26.0],
+                                    egui::TextEdit::singleline(&mut self.port_text),
+                                );
+                            });
+                        });
+
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(self.t("PIN / Token", "Mã PIN / Token")).size(11.0).color(p.muted));
+                        let pin_hint = self.t("Optional", "Nếu có").to_string();
+                        ui.add_sized(
+                            [ui.available_width(), 26.0],
+                            egui::TextEdit::singleline(&mut self.token)
+                                .password(true)
+                                .hint_text(pin_hint),
+                        );
+                    });
+
+                    ui.add_space(8.0);
+
+                    // Card 3: Output & Format
+                    card_frame(p).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(self.t("OUTPUT & FORMAT", "ĐẦU RA & ĐỊNH DẠNG"))
+                                .size(11.0)
+                                .strong()
+                                .color(p.muted),
+                        );
+                        ui.add_space(6.0);
+
+                        // Protocol Segmented Switch: MJPEG | H.264
+                        ui.columns(2, |cols| {
+                            if pill_button(&mut cols[0], "MJPEG", !self.use_h264, p, false).clicked() {
+                                self.use_h264 = false;
+                            }
+                            if pill_button(&mut cols[1], "H.264 (ffmpeg)", self.use_h264, p, false).clicked() {
+                                self.use_h264 = true;
+                            }
+                        });
+
+                        ui.add_space(6.0);
+                        let vcam_lbl = if cfg!(target_os = "macos") {
+                            self.t("Open FFmpeg Window (ffplay)", "Mở cửa sổ FFmpeg (ffplay)")
+                        } else {
+                            self.t("Output to Virtual Webcam", "Xuất ra Virtual Webcam")
+                        }
+                        .to_string();
+                        ui.checkbox(&mut self.enable_vcam, vcam_lbl);
+
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Backend:").size(12.0).color(p.muted));
+                            egui::ComboBox::from_id_salt("backend_combo")
+                                .selected_text(format!("{:?}", self.backend))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.backend, BackendChoice::Auto, "Auto");
+                                    #[cfg(not(target_os = "macos"))]
+                                    {
+                                        ui.selectable_value(&mut self.backend, BackendChoice::Obs, "OBS");
+                                        ui.selectable_value(&mut self.backend, BackendChoice::Mf, "MediaFoundation");
+                                    }
+                                    ui.selectable_value(&mut self.backend, BackendChoice::Ffplay, "FFplay (FFmpeg)");
+                                });
+                        });
+
+                        ui.add_space(6.0);
+                        // PC FPS with Sync Source button
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("PC FPS:").size(12.0).color(p.muted));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let sync_lbl = self.t("Sync Source", "Đồng bộ nguồn");
+                                if pill_button(ui, sync_lbl, self.sync_vcam_fps, p, false).clicked() {
+                                    self.sync_vcam_fps = !self.sync_vcam_fps;
+                                    if self.sync_vcam_fps {
+                                        if let Some(st) = status_snapshot.as_ref() {
+                                            if st.target_fps > 0 {
+                                                self.target_vcam_fps = (st.target_fps as f64).clamp(15.0, 60.0);
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                        let fps_resp = ui.add(
+                            egui::Slider::new(&mut self.target_vcam_fps, 15.0..=60.0)
+                                .step_by(1.0)
+                                .suffix(" FPS"),
+                        );
+                        if fps_resp.dragged() || fps_resp.changed() {
+                            self.sync_vcam_fps = false;
+                        }
+
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui.button(self.t("PC Chroma BG...", "Chọn nền Chroma PC...")).clicked() {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("Images", &["png", "jpg", "jpeg"])
+                                    .pick_file()
+                                {
+                                    self.chroma_bg_path = Some(path);
+                                }
+                            }
+                            if self.chroma_bg_path.is_some() && ui.button("✕").clicked() {
+                                self.chroma_bg_path = None;
+                            }
+                        });
+                    });
+                });
+            });
+
+        // Right Panel: 3-Tab Camera Inspector
+        egui::SidePanel::right("right_panel")
+            .resizable(true)
+            .default_width(305.0)
+            .min_width(265.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(p.panel_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                    .inner_margin(egui::Margin::same(10.0)),
+            )
+            .show(ctx, |ui| {
+                // Header + Reset button
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(self.t("CAMERA CONTROLS", "ĐIỀU KHIỂN CAMERA"))
+                            .size(11.0)
+                            .strong()
+                            .color(p.muted),
+                    );
+                    if status_snapshot.is_some() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(self.t("Reset", "Mặc định")).clicked() {
+                                self.send_ctl_async(ctx, "reset", None);
+                            }
+                        });
+                    }
+                });
+
+                let Some(st) = status_snapshot.as_ref() else {
+                    ui.add_space(12.0);
+                    card_frame(p).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(self.t(
+                                "Select or connect to a phone to adjust camera parameters.",
+                                "Chọn hoặc kết nối điện thoại để chỉnh thông số camera.",
+                            ))
+                            .small()
+                            .color(p.muted),
+                        );
+                    });
+                    return;
+                };
+
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} • {} • {} FPS • {}%",
+                        if st.device_name.is_empty() { "Phone" } else { &st.device_name },
+                        st.resolution,
+                        st.target_fps,
+                        st.battery
+                    ))
+                    .size(11.5)
+                    .monospace()
+                    .color(p.success),
+                );
+                ui.add_space(8.0);
+
+                // 3-Tab Segmented Bar
+                ui.columns(3, |cols| {
+                    if pill_button(&mut cols[0], self.t("Video", "Video"), self.inspector_tab == InspectorTab::Video, p, false).clicked() {
+                        self.inspector_tab = InspectorTab::Video;
+                    }
+                    if pill_button(&mut cols[1], self.t("Optics", "Quang học"), self.inspector_tab == InspectorTab::Optics, p, false).clicked() {
+                        self.inspector_tab = InspectorTab::Optics;
+                    }
+                    if pill_button(&mut cols[2], self.t("Effects", "Hiệu ứng"), self.inspector_tab == InspectorTab::Effects, p, false).clicked() {
+                        self.inspector_tab = InspectorTab::Effects;
+                    }
+                });
+                ui.add_space(8.0);
+
+                egui::ScrollArea::vertical().show(ui, |ui| match self.inspector_tab {
+                    InspectorTab::Video => {
+                        card_frame(p).show(ui, |ui| {
+                            ui.label(egui::RichText::new(self.t("Resolution", "Độ phân giải")).size(11.5).color(p.muted));
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for res in ["480p", "720p", "1080p", "4K"] {
+                                    if pill_button(ui, res, st.resolution.eq_ignore_ascii_case(res), p, false).clicked() {
+                                        self.send_ctl_async(ctx, "resolution", Some(res));
+                                    }
+                                }
+                            });
+
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new(self.t("Target FPS", "FPS mục tiêu")).size(11.5).color(p.muted));
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for f in [15u32, 24, 30, 60] {
+                                    if pill_button(ui, &format!("{f}"), st.target_fps == f, p, false).clicked() {
+                                        self.send_ctl_async(ctx, "fps", Some(&f.to_string()));
+                                    }
+                                }
+                            });
+
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new(self.t("Orientation", "Hướng xoay")).size(11.5).color(p.muted));
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for ori in ["Auto", "Portrait", "Landscape"] {
+                                    if pill_button(ui, ori, st.orientation.eq_ignore_ascii_case(ori), p, false).clicked() {
+                                        self.send_ctl_async(ctx, "orientation", Some(ori));
+                                    }
+                                }
+                            });
+                        });
+
+                        ui.add_space(8.0);
+                        card_frame(p).show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(self.t("ENCODING QUALITY", "CHẤT LƯỢNG MÃ HÓA"))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.muted),
+                            );
+                            ui.add_space(6.0);
+
+                            ui.label(egui::RichText::new(self.t("JPEG Quality", "Chất lượng JPEG")).size(12.0).color(p.text));
+                            let q_resp = ui.add(egui::Slider::new(&mut self.quality_val, 40..=95).suffix("%"));
+                            if q_resp.drag_stopped() || (q_resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                                self.send_ctl_async(ctx, "quality", Some(&self.quality_val.to_string()));
+                            }
+
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new("H.264 Bitrate").size(12.0).color(p.text));
+                            let b_resp = ui.add(egui::Slider::new(&mut self.bitrate_val, 2..=25).suffix(" Mbps"));
+                            if b_resp.drag_stopped() || (b_resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                                self.send_ctl_async(ctx, "bitrate", Some(&self.bitrate_val.to_string()));
+                            }
+                        });
+                    }
+
+                    InspectorTab::Optics => {
+                        card_frame(p).show(ui, |ui| {
+                            let max_z = st.max_zoom.max(1.1);
+                            let min_z = st.min_zoom.min(1.0);
+                            ui.label(egui::RichText::new("Zoom").size(12.0).color(p.text));
+                            let z_resp = ui.add(
+                                egui::Slider::new(&mut self.zoom_val, min_z..=max_z)
+                                    .fixed_decimals(2)
+                                    .suffix("×"),
+                            );
+                            if z_resp.drag_stopped() || (z_resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                                self.send_ctl_async(ctx, "zoom", Some(&format!("{:.2}", self.zoom_val)));
+                            }
+
+                            if st.max_exposure > st.min_exposure {
+                                ui.add_space(6.0);
+                                ui.label(egui::RichText::new(self.t("Exposure", "Phơi sáng")).size(12.0).color(p.text));
+                                let e_resp = ui.add(egui::Slider::new(&mut self.exposure_val, st.min_exposure..=st.max_exposure));
+                                if e_resp.drag_stopped() || (e_resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                                    self.send_ctl_async(ctx, "exposure", Some(&self.exposure_val.to_string()));
+                                }
+                            }
+
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(self.t("Brightness", "Độ sáng")).size(12.0).color(p.text));
+                            let br_resp = ui.add(egui::Slider::new(&mut self.brightness_val, -0.5..=0.5).fixed_decimals(2));
+                            if br_resp.drag_stopped() || (br_resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                                self.send_ctl_async(ctx, "brightness", Some(&format!("{:.2}", self.brightness_val)));
+                            }
+
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(self.t("Contrast", "Tương phản")).size(12.0).color(p.text));
+                            let c_resp = ui.add(egui::Slider::new(&mut self.contrast_val, 0.5..=1.8).fixed_decimals(2));
+                            if c_resp.drag_stopped() || (c_resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                                self.send_ctl_async(ctx, "contrast", Some(&format!("{:.2}", self.contrast_val)));
+                            }
+
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(self.t("White Balance:", "Cân bằng trắng:")).size(12.0).color(p.muted));
+                                egui::ComboBox::from_id_salt("wb_combo")
+                                    .selected_text(&st.wb)
+                                    .show_ui(ui, |ui| {
+                                        for wb in ["auto", "daylight", "cloudy", "tungsten", "fluorescent"] {
+                                            if ui.selectable_label(st.wb.eq_ignore_ascii_case(wb), wb).clicked() {
+                                                self.send_ctl_async(ctx, "wb", Some(wb));
+                                            }
+                                        }
+                                    });
+                            });
+                        });
+
+                        ui.add_space(8.0);
+                        card_frame(p).show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(self.t("LOCKS & STABILIZATION", "KHÓA & ỔN ĐỊNH"))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.muted),
+                            );
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                if pill_button(ui, "AE Lock", st.ae_lock, p, false).clicked() {
+                                    self.send_ctl_async(ctx, "ae_lock", Some(if st.ae_lock { "0" } else { "1" }));
+                                }
+                                if pill_button(ui, "AWB Lock", st.awb_lock, p, false).clicked() {
+                                    self.send_ctl_async(ctx, "awb_lock", Some(if st.awb_lock { "0" } else { "1" }));
+                                }
+                                if st.supports_stabilization
+                                    && pill_button(ui, self.t("Stabilize", "Chống rung"), st.stabilization, p, false).clicked()
+                                {
+                                    self.send_ctl_async(ctx, "stabilization", Some(if st.stabilization { "0" } else { "1" }));
+                                }
+                                if pill_button(ui, self.t("Flip V", "Lật dọc"), st.mirror_v, p, false).clicked() {
+                                    self.send_ctl_async(ctx, "mirror_v", Some(if st.mirror_v { "0" } else { "1" }));
+                                }
+                            });
+                        });
+                    }
+
+                    InspectorTab::Effects => {
+                        card_frame(p).show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(self.t("AI VIRTUAL BACKGROUND", "NỀN ẢO AI (ĐIỆN THOẠI)"))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.muted),
+                            );
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for bg in ["off", "blur", "green", "office", "studio", "sunset", "custom"] {
+                                    if pill_button(ui, bg, st.bg_mode.eq_ignore_ascii_case(bg), p, false).clicked() {
+                                        self.send_ctl_async(ctx, "bg", Some(bg));
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                            if ui.button(self.t("Upload Custom BG...", "Tải ảnh nền lên...")).clicked() {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("Images", &["png", "jpg", "jpeg"])
+                                    .pick_file()
+                                {
+                                    self.upload_custom_bg_async(ctx, path);
+                                }
+                            }
+                        });
+
+                        ui.add_space(8.0);
+                        card_frame(p).show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(self.t("AUDIO & DEVICE", "ÂM THANH & THIẾT BỊ"))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.muted),
+                            );
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                if pill_button(ui, self.t("Noise Supp", "Khử ồn"), st.noise_suppression, p, false).clicked() {
+                                    self.send_ctl_async(ctx, "noise_suppression", Some(if st.noise_suppression { "0" } else { "1" }));
+                                }
+                                if pill_button(ui, "OLED Off", st.blackout, p, false).clicked() {
+                                    self.send_ctl_async(ctx, "blackout", Some(if st.blackout { "0" } else { "1" }));
+                                }
+                                if pill_button(ui, "Mic", st.mic, p, false).clicked() {
+                                    self.send_ctl_async(ctx, "mic", Some(if st.mic { "0" } else { "1" }));
+                                }
+                                if pill_button(ui, self.t("Privacy", "Tạm ẩn"), st.privacy_paused, p, true).clicked() {
+                                    self.send_ctl_async(ctx, "privacy", Some(if st.privacy_paused { "0" } else { "1" }));
+                                }
+                            });
+                        });
                     }
                 });
             });
 
-        // Center Panel: Live Video Preview
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(self.t("Live Preview", "Xem trước trực tiếp"));
-                if metrics.width > 0 {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "  {}×{}  •  {:.1} FPS  •  {} frames  •  {}",
-                            metrics.width,
-                            metrics.height,
-                            metrics.live_fps,
-                            metrics.frames_sent,
-                            if metrics.backend_name.is_empty() { "Ready" } else { &metrics.backend_name }
-                        ))
-                        .small()
-                        .color(egui::Color32::from_rgb(148, 163, 184)),
-                    );
-                }
-            });
-            ui.separator();
-
-            let avail = ui.available_size();
-            if let Some(tex) = &self.preview_tex {
-                let tex_size = tex.size_vec2();
-                let scale = (avail.x / tex_size.x).min(avail.y / tex_size.y).max(0.1);
-                let draw_size = tex_size * scale;
-                ui.centered_and_justified(|ui| {
-                    ui.image((tex.id(), draw_size));
-                });
-            } else {
-                ui.vertical_centered(|ui| {
-                    ui.add_space((avail.y * 0.16).max(20.0));
-                    ui.label(
-                        egui::RichText::new(self.t(
-                            "Select a discovered device on the left and click ▶ Start Stream",
-                            "Chọn thiết bị bên trái rồi bấm ▶ Bắt đầu phát",
-                        ))
-                        .size(16.0)
-                        .color(egui::Color32::from_rgb(203, 213, 225)),
-                    );
-                    ui.add_space(20.0);
-
-                    egui::Frame::none()
-                        .fill(egui::Color32::from_rgb(17, 24, 39))
-                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(51, 65, 85)))
-                        .rounding(14.0)
-                        .inner_margin(18.0)
-                        .show(ui, |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.strong(self.t(
-                                    "Don't have the Android app yet?",
-                                    "Chưa cài app trên điện thoại?",
-                                ));
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new(self.t(
-                                        "Scan this QR code to install Open Droid Cam from Google Play",
-                                        "Quét mã QR này để tải Open Droid Cam trên Google Play",
-                                    ))
-                                    .small()
-                                    .color(egui::Color32::from_rgb(148, 163, 184)),
-                                );
-                                ui.add_space(10.0);
-                                if let Some(qr_tex) = &self.mobile_qr_tex {
-                                    ui.image((qr_tex.id(), egui::vec2(148.0, 148.0)));
-                                }
-                                ui.add_space(10.0);
-                                ui.horizontal(|ui| {
-                                    if ui.button("Google Play").clicked() {
-                                        let _ = open_url(PLAY_STORE_URL);
+        // Center Panel: Live Video Stage + Bottom Quick-Dock
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(p.canvas_bg)
+                    .inner_margin(egui::Margin::same(12.0)),
+            )
+            .show(ctx, |ui| {
+                // Bottom Studio Quick-Dock when phone status is available
+                if let Some(st) = status_snapshot.as_ref() {
+                    egui::TopBottomPanel::bottom("studio_quick_dock")
+                        .frame(
+                            egui::Frame::none()
+                                .fill(p.canvas_bg)
+                                .inner_margin(egui::Margin {
+                                    left: 0.0,
+                                    right: 0.0,
+                                    top: 8.0,
+                                    bottom: 0.0,
+                                }),
+                        )
+                        .show_inside(ui, |ui| {
+                            card_frame(p).show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    if pill_button(ui, self.t("Switch Cam", "Đổi Camera"), false, p, false).clicked() {
+                                        self.send_ctl_async(ctx, "switch_camera", None);
                                     }
-                                    if ui.button("GitHub APK").clicked() {
-                                        let _ = open_url(RELEASES_PAGE_URL);
+                                    if pill_button(ui, self.t("Mirror H", "Lật ngang"), st.mirror_h, p, false).clicked() {
+                                        self.send_ctl_async(ctx, "mirror_h", Some(if st.mirror_h { "0" } else { "1" }));
                                     }
+                                    if pill_button(ui, self.t("Flash", "Đèn flash"), st.torch, p, false).clicked() {
+                                        self.send_ctl_async(ctx, "torch", Some(if st.torch { "0" } else { "1" }));
+                                    }
+                                    if pill_button(ui, "Mic", st.mic, p, false).clicked() {
+                                        self.send_ctl_async(ctx, "mic", Some(if st.mic { "0" } else { "1" }));
+                                    }
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if pill_button(ui, self.t("Privacy Pause", "Tạm ẩn Camera"), st.privacy_paused, p, true).clicked() {
+                                            self.send_ctl_async(ctx, "privacy", Some(if st.privacy_paused { "0" } else { "1" }));
+                                        }
+                                    });
                                 });
                             });
                         });
+                }
+
+                // Telemetry header bar
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(self.t("LIVE PREVIEW", "XEM TRƯỚC TRỰC TIẾP"))
+                            .size(11.5)
+                            .strong()
+                            .color(p.muted),
+                    );
+                    if metrics.width > 0 {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let backend_lbl = if metrics.backend_name.is_empty() {
+                                "Ready"
+                            } else {
+                                &metrics.backend_name
+                            };
+                            let codec_lbl = if self.use_h264 { "H.264" } else { "MJPEG" };
+                            for (txt, col) in [
+                                (backend_lbl.to_string(), p.muted),
+                                (codec_lbl.to_string(), p.info),
+                                (format!("{:.1} FPS", metrics.live_fps), p.success),
+                                (format!("{}×{}", metrics.width, metrics.height), p.text),
+                            ] {
+                                egui::Frame::none()
+                                    .fill(p.card_bg)
+                                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                                    .rounding(egui::Rounding::same(6.0))
+                                    .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                                    .show(ui, |ui| {
+                                        ui.label(egui::RichText::new(txt).size(11.0).monospace().color(col));
+                                    });
+                            }
+                        });
+                    }
                 });
+                ui.add_space(8.0);
+
+                // Video Viewport Container
+                let avail = ui.available_size();
+                if let Some(tex) = &self.preview_tex {
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgb(4, 6, 10))
+                        .stroke(egui::Stroke::new(1.0_f32, p.border))
+                        .rounding(egui::Rounding::same(12.0))
+                        .show(ui, |ui| {
+                            ui.set_min_size(avail);
+                            let tex_size = tex.size_vec2();
+                            let inner = ui.available_size();
+                            let scale = (inner.x / tex_size.x).min(inner.y / tex_size.y).max(0.1);
+                            let draw_size = tex_size * scale;
+                            ui.centered_and_justified(|ui| {
+                                ui.image((tex.id(), draw_size));
+                            });
+                        });
+                } else {
+                    egui::Frame::none()
+                        .fill(p.panel_bg)
+                        .stroke(egui::Stroke::new(1.0_f32, p.border))
+                        .rounding(egui::Rounding::same(12.0))
+                        .show(ui, |ui| {
+                            ui.set_min_size(avail);
+                            ui.vertical_centered(|ui| {
+                                ui.add_space((avail.y * 0.14).max(16.0));
+                                ui.label(
+                                    egui::RichText::new(self.t(
+                                        "Ready to connect your phone",
+                                        "Sẵn sàng kết nối điện thoại",
+                                    ))
+                                    .size(16.0)
+                                    .strong()
+                                    .color(p.text),
+                                );
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new(self.t(
+                                        "Double-click a device on the left or click ▶ Start Stream",
+                                        "Nháy đúp thiết bị bên trái hoặc bấm ▶ Bắt đầu phát",
+                                    ))
+                                    .size(12.5)
+                                    .color(p.muted),
+                                );
+                                ui.add_space(18.0);
+
+                                card_frame(p).show(ui, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(self.t(
+                                                "Don't have the Android app yet?",
+                                                "Chưa cài app trên điện thoại?",
+                                            ))
+                                            .strong()
+                                            .color(p.text),
+                                        );
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            egui::RichText::new(self.t(
+                                                "Scan this QR code to install Open Droid Cam",
+                                                "Quét mã QR để tải Open Droid Cam trên Google Play",
+                                            ))
+                                            .small()
+                                            .color(p.muted),
+                                        );
+                                        ui.add_space(10.0);
+                                        if let Some(qr_tex) = &self.mobile_qr_tex {
+                                            ui.image((qr_tex.id(), egui::vec2(144.0, 144.0)));
+                                        }
+                                        ui.add_space(10.0);
+                                        ui.horizontal(|ui| {
+                                            if ui.button("Google Play").clicked() {
+                                                let _ = open_url(PLAY_STORE_URL);
+                                            }
+                                            if ui.button("GitHub APK").clicked() {
+                                                let _ = open_url(RELEASES_PAGE_URL);
+                                            }
+                                        });
+                                    });
+                                });
+                            });
+                        });
+                }
+            });
+
+        // PIN Entry Modal (triggered when double-clicking a PIN-protected device)
+        if let Some(dev) = self.pin_modal_device.clone() {
+            let mut open = true;
+            let mut submit = false;
+            egui::Window::new(self.t("Enter Device PIN", "Nhập mã PIN thiết bị"))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_min_width(270.0);
+                    let dev_name = if dev.device_name.is_empty() {
+                        format!("{}:{}", dev.host, dev.port)
+                    } else {
+                        format!("{} ({}:{})", dev.device_name, dev.host, dev.port)
+                    };
+                    ui.label(egui::RichText::new(dev_name).strong().color(p.text));
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(self.t(
+                            "This phone requires a PIN to stream.",
+                            "Điện thoại này đang bật mã PIN bảo vệ.",
+                        ))
+                        .small()
+                        .color(p.muted),
+                    );
+                    ui.add_space(8.0);
+                    let pin_placeholder = self.t("Enter PIN...", "Nhập mã PIN...").to_string();
+                    let input_resp = ui.add_sized(
+                        [ui.available_width(), 28.0],
+                        egui::TextEdit::singleline(&mut self.pin_modal_input)
+                            .password(true)
+                            .hint_text(pin_placeholder),
+                    );
+                    input_resp.request_focus();
+                    if input_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        submit = true;
+                    }
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let connect_btn = egui::Button::new(
+                            egui::RichText::new(self.t("Connect", "Kết nối"))
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(p.accent)
+                        .rounding(egui::Rounding::same(7.0));
+                        if ui.add_enabled(!self.pin_modal_input.trim().is_empty(), connect_btn).clicked() {
+                            submit = true;
+                        }
+                        if ui.button(self.t("Cancel", "Hủy")).clicked() {
+                            self.pin_modal_device = None;
+                        }
+                    });
+                });
+
+            if submit && !self.pin_modal_input.trim().is_empty() {
+                self.host = dev.host;
+                self.port_text = dev.port.to_string();
+                self.token = self.pin_modal_input.trim().to_string();
+                self.pin_modal_input.clear();
+                self.pin_modal_device = None;
+                if is_streaming {
+                    self.stop_stream();
+                }
+                self.start_stream(ctx);
+            } else if !open {
+                self.pin_modal_device = None;
             }
-        });
+        }
 
         if self.show_qr_modal {
             let mut open = self.show_qr_modal;

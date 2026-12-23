@@ -30,6 +30,7 @@ import com.toanbb.opendroidcam.model.AppLanguage
 import com.toanbb.opendroidcam.model.StreamState
 import com.toanbb.opendroidcam.service.StreamingService
 import com.toanbb.opendroidcam.ui.OpenDroidCamScreen
+import com.toanbb.opendroidcam.ui.isTestOrEmptyAdUnit
 import com.toanbb.opendroidcam.ui.localizedContext
 import com.toanbb.opendroidcam.ui.theme.OpenDroidCamTheme
 
@@ -95,7 +96,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        runCatching { MobileAds.initialize(this) {} }
+        if (!isTestOrEmptyAdUnit(BuildConfig.ADMOB_BANNER_UNIT_ID)) {
+            runCatching { MobileAds.initialize(this) {} }
+        }
         autostartPending = BuildConfig.DEBUG && intent?.getBooleanExtra("autostart", false) == true
         hasPermissions = checkAllPermissions()
 

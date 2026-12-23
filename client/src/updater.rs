@@ -136,7 +136,7 @@ pub(crate) fn download_and_launch_update(info: &UpdateInfo) -> Result<String, St
 pub(crate) fn open_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
+        crate::hidden_command("cmd")
             .args(["/C", "start", "", url])
             .spawn()
             .map_err(|e| e.to_string())?;

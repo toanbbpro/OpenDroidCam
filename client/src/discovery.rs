@@ -1,8 +1,10 @@
-use crate::{build_base_url, build_http_agent, detect_usb_device, http_get, setup_adb_forward, PhoneStatus};
+use crate::{
+    build_base_url, build_http_agent, detect_usb_device, hidden_command, http_get,
+    setup_adb_forward, PhoneStatus,
+};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,27 +20,6 @@ pub(crate) struct DiscoveredDevice {
     pub device_name: String,
     pub resolution: String,
     pub battery: u32,
-}
-
-impl DiscoveredDevice {
-    pub fn display_label(&self) -> String {
-        let kind = if self.is_usb { "USB" } else { "Wi-Fi" };
-        let name_part = if self.device_name.is_empty() {
-            String::new()
-        } else {
-            format!("{} ", self.device_name)
-        };
-        if self.auth_required {
-            format!("[{kind}] {name_part}({}:{}) PIN", self.host, self.port)
-        } else if self.resolution.is_empty() {
-            format!("[{kind}] {name_part}({}:{})", self.host, self.port)
-        } else {
-            format!(
-                "[{kind}] {name_part}({}:{}) • {} • {}%",
-                self.host, self.port, self.resolution, self.battery
-            )
-        }
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -129,7 +110,7 @@ fn collect_local_ipv4_prefixes() -> Vec<[u8; 3]> {
 
     // Parse ipconfig on Windows to discover additional LAN/Wi-Fi adapters
     #[cfg(target_os = "windows")]
-    if let Ok(output) = Command::new("ipconfig").output() {
+    if let Ok(output) = hidden_command("ipconfig").output() {
         let text = String::from_utf8_lossy(&output.stdout);
         for prefix in parse_ipconfig_prefixes(&text) {
             prefixes.insert(prefix);
@@ -138,7 +119,7 @@ fn collect_local_ipv4_prefixes() -> Vec<[u8; 3]> {
 
     // Parse ifconfig on macOS/Linux to discover additional LAN/Wi-Fi adapters
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if let Ok(output) = Command::new("ifconfig").output() {
+    if let Ok(output) = hidden_command("ifconfig").output() {
         let text = String::from_utf8_lossy(&output.stdout);
         for prefix in parse_ifconfig_prefixes(&text) {
             prefixes.insert(prefix);

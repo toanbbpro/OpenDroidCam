@@ -23,8 +23,19 @@ import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.toanbb.opendroidcam.BuildConfig
 
+private const val ADMOB_TEST_PUBLISHER_PREFIX = "ca-app-pub-3940256099942544/"
+
+internal fun isTestOrEmptyAdUnit(unitId: String): Boolean {
+    val trimmed = unitId.trim()
+    return trimmed.isEmpty() || trimmed.startsWith(ADMOB_TEST_PUBLISHER_PREFIX)
+}
+
 @Composable
 fun FloatingAdBanner(modifier: Modifier = Modifier) {
+    if (isTestOrEmptyAdUnit(BuildConfig.ADMOB_BANNER_UNIT_ID)) {
+        return
+    }
+
     val context = LocalContext.current
     val adView = remember(context) {
         runCatching {

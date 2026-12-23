@@ -59,7 +59,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.1.2"
+            VERSION="1.1.3"
           fi
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/OpenDroidCam-v${VERSION}-android.apk"
@@ -104,14 +104,28 @@ jobs:
       - name: Install WiX Toolset v5
         run: dotnet tool install --global wix --version 5.*
 
+      - name: Download static FFmpeg binaries for Windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/ffmpeg-win | Out-Null
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "dist/ffmpeg-win/ffmpeg.zip"
+          Expand-Archive -Path "dist/ffmpeg-win/ffmpeg.zip" -DestinationPath "dist/ffmpeg-win/extracted" -Force
+          $ffmpegExe = Get-ChildItem -Path "dist/ffmpeg-win/extracted" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $ffplayExe = Get-ChildItem -Path "dist/ffmpeg-win/extracted" -Recurse -Filter "ffplay.exe" | Select-Object -First 1
+          if (-not $ffmpegExe -or -not $ffplayExe) { throw "Failed to locate ffmpeg.exe or ffplay.exe in archive" }
+          Copy-Item $ffmpegExe.FullName "dist/ffmpeg-win/ffmpeg.exe" -Force
+          Copy-Item $ffplayExe.FullName "dist/ffmpeg-win/ffplay.exe" -Force
+
       - name: Build Windows MSI installer
         shell: pwsh
         run: |
-          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '1.1.2' }
+          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '1.1.3' }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           wix build client/wix/OpenDroidCamClient.wxs `
             -d "Version=$version" `
             -d "ExePath=client/target/release/opendroidcam-client.exe" `
+            -d "FfmpegPath=dist/ffmpeg-win/ffmpeg.exe" `
+            -d "FfplayPath=dist/ffmpeg-win/ffplay.exe" `
             -d "LicensePath=LICENSE" `
             -d "IconPath=client/assets/opendroidcam.ico" `
             -o "dist/OpenDroidCam-Client-v$version-x64.msi"
@@ -152,7 +166,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.1.2"
+            VERSION="1.1.3"
           fi
           ARCH="$(uname -m)"
           APP_NAME="OpenDroidCam Client"
@@ -160,6 +174,19 @@ jobs:
           mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
           cp client/target/release/opendroidcam-client "${APP_DIR}/Contents/MacOS/opendroidcam-client"
           chmod +x "${APP_DIR}/Contents/MacOS/opendroidcam-client"
+
+          # Bundle static ffmpeg & ffplay alongside the macOS executable
+          FF_ARCH="arm64"
+          if [ "${ARCH}" = "x86_64" ]; then FF_ARCH="amd64"; fi
+          mkdir -p dist/ffmpeg-mac
+          curl -fSL "https://ffmpeg.martin-riedl.de/redirect/latest/macos/${FF_ARCH}/release/ffmpeg.zip" -o dist/ffmpeg-mac/ffmpeg.zip
+          curl -fSL "https://ffmpeg.martin-riedl.de/redirect/latest/macos/${FF_ARCH}/release/ffplay.zip" -o dist/ffmpeg-mac/ffplay.zip
+          unzip -o dist/ffmpeg-mac/ffmpeg.zip -d dist/ffmpeg-mac/bin
+          unzip -o dist/ffmpeg-mac/ffplay.zip -d dist/ffmpeg-mac/bin
+          cp dist/ffmpeg-mac/bin/ffmpeg "${APP_DIR}/Contents/MacOS/ffmpeg"
+          cp dist/ffmpeg-mac/bin/ffplay "${APP_DIR}/Contents/MacOS/ffplay"
+          chmod +x "${APP_DIR}/Contents/MacOS/ffmpeg" "${APP_DIR}/Contents/MacOS/ffplay"
+          codesign --force --sign - "${APP_DIR}/Contents/MacOS/ffmpeg" "${APP_DIR}/Contents/MacOS/ffplay" || true
 
           ICONSET="dist/AppIcon.iconset"
           mkdir -p "${ICONSET}"
