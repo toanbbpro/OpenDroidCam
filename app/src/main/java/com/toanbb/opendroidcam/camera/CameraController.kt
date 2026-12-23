@@ -94,6 +94,21 @@ class CameraController(private val context: Context) {
     @Volatile
     var backgroundMode: BackgroundMode = BackgroundMode.OFF
 
+    @Volatile
+    var mirrorHorizontal: Boolean = false
+
+    @Volatile
+    var mirrorVertical: Boolean = false
+
+    @Volatile
+    var brightness: Float = 0f
+
+    @Volatile
+    var contrast: Float = 1f
+
+    @Volatile
+    var privacyPaused: Boolean = false
+
     private val backgroundProcessor = BackgroundProcessor(context)
 
     private val lastFrameTimestampNs = AtomicLong(0L)
@@ -103,7 +118,13 @@ class CameraController(private val context: Context) {
 
     private var nv21Buffer: ByteArray = ByteArray(0)
     private var compositedNv21Buffer: ByteArray = ByteArray(0)
+    private var transformScratchBuffer: ByteArray = ByteArray(0)
     private val jpegOutStream = ByteArrayOutputStream(128 * 1024)
+
+    private var cachedPrivacySize: Pair<Int, Int>? = null
+    private var cachedPrivacyBitmap: Bitmap? = null
+    private var cachedPrivacyNv21: ByteArray? = null
+    private var cachedPrivacyJpeg: ByteArray? = null
 
     private val _actualFps = MutableStateFlow(0)
     val actualFps: StateFlow<Int> = _actualFps.asStateFlow()
@@ -366,20 +387,47 @@ class CameraController(private val context: Context) {
             val nowMs = System.currentTimeMillis()
             val needJpeg = mjpegClients > 0 || (nowMs - lastJpegTimestampMs.get() >= 1000L)
 
+            if (privacyPaused) {
+                emitPrivacyFrame(w, h, imageProxy.imageInfo.timestamp, needJpeg, nowMs)
+                updateFps()
+                return
+            }
+
+            val needsTransform = mirrorHorizontal ||
+                mirrorVertical ||
+                kotlin.math.abs(brightness) > 0.01f ||
+                kotlin.math.abs(contrast - 1.0f) > 0.01f
+
             if (bgMode == BackgroundMode.OFF) {
                 if (_processedPreview.value != null) {
                     _processedPreview.value = null
                 }
-                h264Encoder?.encode(imageProxy)
-                if (needJpeg) {
-                    val jpeg = yuvToJpeg(imageProxy, jpegQuality)
-                    if (jpeg != null) {
-                        _latestJpegFrame.value = jpeg
+                if (!needsTransform) {
+                    h264Encoder?.encode(imageProxy)
+                    if (needJpeg) {
+                        val jpeg = yuvToJpeg(imageProxy, jpegQuality)
+                        if (jpeg != null) {
+                            _latestJpegFrame.value = jpeg
+                            lastJpegTimestampMs.set(nowMs)
+                        }
+                    }
+                } else {
+                    val nv21 = yuv420888ToNv21(imageProxy)
+                    applyTransforms(nv21, w, h)
+                    h264Encoder?.encodeNv21(nv21, w, h, imageProxy.imageInfo.timestamp)
+                    if (needJpeg) {
+                        val yuvImage = YuvImage(nv21, ImageFormat.NV21, w, h, null)
+                        jpegOutStream.reset()
+                        yuvImage.compressToJpeg(Rect(0, 0, w, h), jpegQuality.coerceIn(20, 100), jpegOutStream)
+                        _latestJpegFrame.value = jpegOutStream.toByteArray()
                         lastJpegTimestampMs.set(nowMs)
                     }
                 }
             } else {
                 val nv21 = yuv420888ToNv21(imageProxy)
+                if (needsTransform) {
+                    applyTransforms(nv21, w, h)
+                }
                 val processed = backgroundProcessor.process(nv21, w, h, bgMode)
                 if (processed != null) {
                     val previewCopy = processed.bitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -421,6 +469,60 @@ class CameraController(private val context: Context) {
             Log.w(TAG, "Frame processing error", e)
         } finally {
             imageProxy.close()
+        }
+    }
+
+    private fun applyTransforms(nv21: ByteArray, w: Int, h: Int) {
+        val needed = w * h * 3 / 2
+        if (transformScratchBuffer.size < needed) {
+            transformScratchBuffer = ByteArray(needed)
+        }
+        FrameTransforms.applyNv21Transforms(
+            nv21 = nv21,
+            width = w,
+            height = h,
+            mirrorHorizontal = mirrorHorizontal,
+            mirrorVertical = mirrorVertical,
+            brightness = brightness,
+            contrast = contrast,
+            scratch = transformScratchBuffer
+        )
+    }
+
+    private fun emitPrivacyFrame(
+        w: Int,
+        h: Int,
+        timestampNs: Long,
+        needJpeg: Boolean,
+        nowMs: Long
+    ) {
+        if (cachedPrivacySize != (w to h) || cachedPrivacyBitmap == null) {
+            val bmp = FrameTransforms.renderPrivacySlate(w, h, "Camera Paused", "Privacy Mode Active")
+            val pixels = IntArray(w * h)
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+            val nv21 = ByteArray(w * h * 3 / 2)
+            BackgroundCompositor.argbToNv21(pixels, w, h, nv21)
+            val jpegOut = ByteArrayOutputStream(64 * 1024)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 82, jpegOut)
+
+            cachedPrivacySize = w to h
+            cachedPrivacyBitmap = bmp
+            cachedPrivacyNv21 = nv21
+            cachedPrivacyJpeg = jpegOut.toByteArray()
+        }
+
+        val bmp = cachedPrivacyBitmap ?: return
+        if (_processedPreview.value == null) {
+            _processedPreview.value = bmp.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        cachedPrivacyNv21?.let { nv21 ->
+            h264Encoder?.encodeNv21(nv21, w, h, timestampNs)
+        }
+        if (needJpeg) {
+            cachedPrivacyJpeg?.let {
+                _latestJpegFrame.value = it
+                lastJpegTimestampMs.set(nowMs)
+            }
         }
     }
 

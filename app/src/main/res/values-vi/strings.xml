@@ -93,4 +93,11 @@
     <string name="qr_dialog_desc">Quét bằng thiết bị khác để mở nhanh bảng điều khiển Web Remote:</string>
     <string name="qr_include_pin">Kèm mã PIN trong QR</string>
     <string name="btn_close">Đóng</string>
+
+    <string name="mirror_h">Lật ngang</string>
+    <string name="mirror_v">Lật dọc</string>
+    <string name="noise_suppress">Khử ồn Mic</string>
+    <string name="privacy_pause">Tạm ẩn Cam</string>
+    <string name="brightness_fmt">Độ sáng: %1$s</string>
+    <string name="contrast_fmt">Tương phản: %1$s</string>
 </resources>

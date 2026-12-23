@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +26,8 @@ class AudioCaptureEngine {
     }
 
     private var audioRecord: AudioRecord? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
     private var captureJob: Job? = null
 
     private val _audioChunks = MutableSharedFlow<ByteArray>(extraBufferCapacity = 32)
@@ -32,6 +36,17 @@ class AudioCaptureEngine {
     @Volatile
     var isRunning: Boolean = false
         private set
+
+    @Volatile
+    var noiseSuppressionEnabled: Boolean = true
+        set(value) {
+            field = value
+            try {
+                noiseSuppressor?.enabled = value
+                echoCanceler?.enabled = value
+            } catch (_: Exception) {
+            }
+        }
 
     @SuppressLint("MissingPermission")
     fun start(scope: CoroutineScope) {
@@ -44,8 +59,13 @@ class AudioCaptureEngine {
         ).coerceAtLeast(4096)
 
         try {
+            val source = if (noiseSuppressionEnabled) {
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            } else {
+                MediaRecorder.AudioSource.MIC
+            }
             val record = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
+                source,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -58,6 +78,7 @@ class AudioCaptureEngine {
                 return
             }
 
+            attachAudioEffects(record.audioSessionId)
             audioRecord = record
             record.startRecording()
             isRunning = true
@@ -77,10 +98,41 @@ class AudioCaptureEngine {
         }
     }
 
+    private fun attachAudioEffects(sessionId: Int) {
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply {
+                    enabled = noiseSuppressionEnabled
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "NoiseSuppressor unavailable", e)
+        }
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply {
+                    enabled = noiseSuppressionEnabled
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "AcousticEchoCanceler unavailable", e)
+        }
+    }
+
     fun stop() {
         isRunning = false
         captureJob?.cancel()
         captureJob = null
+        try {
+            noiseSuppressor?.release()
+        } catch (_: Exception) {
+        }
+        noiseSuppressor = null
+        try {
+            echoCanceler?.release()
+        } catch (_: Exception) {
+        }
+        echoCanceler = null
         try {
             audioRecord?.stop()
         } catch (_: Exception) {

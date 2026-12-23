@@ -258,6 +258,12 @@ class StreamingService : LifecycleService(), ServerControlCallback {
 
         cameraController.targetFps = current.targetFps
         cameraController.jpegQuality = current.jpegQuality
+        cameraController.mirrorHorizontal = current.mirrorHorizontal
+        cameraController.mirrorVertical = current.mirrorVertical
+        cameraController.brightness = current.brightness
+        cameraController.contrast = current.contrast
+        cameraController.privacyPaused = current.privacyPaused
+        audioEngine.noiseSuppressionEnabled = current.noiseSuppression
         cameraController.startCamera(
             lifecycleOwner = this,
             cameraId = current.selectedCameraId,
@@ -344,6 +350,12 @@ class StreamingService : LifecycleService(), ServerControlCallback {
                     BackgroundMode.fromKey(key)?.let { setBackgroundMode(it) }
                 }
                 "blackout" -> setBlackoutMode(HttpQuery.parseToggle(params["value"], _state.value.blackoutMode))
+                "noise_suppression" -> setNoiseSuppression(HttpQuery.parseToggle(params["value"], _state.value.noiseSuppression))
+                "mirror_h" -> setMirrorHorizontal(HttpQuery.parseToggle(params["value"], _state.value.mirrorHorizontal))
+                "mirror_v" -> setMirrorVertical(HttpQuery.parseToggle(params["value"], _state.value.mirrorVertical))
+                "brightness" -> params["value"]?.toFloatOrNull()?.let { setBrightness(it) }
+                "contrast" -> params["value"]?.toFloatOrNull()?.let { setContrast(it) }
+                "privacy" -> setPrivacyPaused(HttpQuery.parseToggle(params["value"], _state.value.privacyPaused))
                 "preset_save" -> params["value"]?.toIntOrNull()?.let { savePreset(it) }
                 "preset_load" -> params["value"]?.toIntOrNull()?.let { loadPreset(it) }
                 "reset" -> resetToDefaults()
@@ -584,6 +596,38 @@ class StreamingService : LifecycleService(), ServerControlCallback {
 
     fun setBlackoutMode(enabled: Boolean) {
         _state.update { it.copy(blackoutMode = enabled) }
+    }
+
+    fun setNoiseSuppression(enabled: Boolean) {
+        audioEngine.noiseSuppressionEnabled = enabled
+        _state.update { it.copy(noiseSuppression = enabled) }
+    }
+
+    fun setMirrorHorizontal(enabled: Boolean) {
+        cameraController.mirrorHorizontal = enabled
+        _state.update { it.copy(mirrorHorizontal = enabled) }
+    }
+
+    fun setMirrorVertical(enabled: Boolean) {
+        cameraController.mirrorVertical = enabled
+        _state.update { it.copy(mirrorVertical = enabled) }
+    }
+
+    fun setBrightness(value: Float) {
+        val clamped = value.coerceIn(-0.5f, 0.5f)
+        cameraController.brightness = clamped
+        _state.update { it.copy(brightness = clamped) }
+    }
+
+    fun setContrast(value: Float) {
+        val clamped = value.coerceIn(0.5f, 1.8f)
+        cameraController.contrast = clamped
+        _state.update { it.copy(contrast = clamped) }
+    }
+
+    fun setPrivacyPaused(enabled: Boolean) {
+        cameraController.privacyPaused = enabled
+        _state.update { it.copy(privacyPaused = enabled) }
     }
 
     fun setKeepScreenOn(enabled: Boolean) {

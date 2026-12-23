@@ -22,7 +22,12 @@ data class PersistedSettings(
     val authEnabled: Boolean = false,
     val authToken: String = "",
     val usbOnlyMode: Boolean = false,
-    val language: AppLanguage = AppLanguage.SYSTEM
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    val noiseSuppression: Boolean = true,
+    val mirrorHorizontal: Boolean = false,
+    val mirrorVertical: Boolean = false,
+    val brightness: Float = 0f,
+    val contrast: Float = 1f
 ) {
     fun toMap(): Map<String, String> = mapOf(
         "cameraId" to cameraId,
@@ -46,7 +51,12 @@ data class PersistedSettings(
         "authEnabled" to authEnabled.toString(),
         "authToken" to authToken,
         "usbOnlyMode" to usbOnlyMode.toString(),
-        "language" to language.code
+        "language" to language.code,
+        "noiseSuppression" to noiseSuppression.toString(),
+        "mirrorHorizontal" to mirrorHorizontal.toString(),
+        "mirrorVertical" to mirrorVertical.toString(),
+        "brightness" to brightness.toString(),
+        "contrast" to contrast.toString()
     )
 
     companion object {
@@ -74,7 +84,12 @@ data class PersistedSettings(
                 authEnabled = m["authEnabled"]?.toBooleanStrictOrNull() ?: defaults.authEnabled,
                 authToken = (m["authToken"] ?: defaults.authToken).take(64),
                 usbOnlyMode = m["usbOnlyMode"]?.toBooleanStrictOrNull() ?: defaults.usbOnlyMode,
-                language = m["language"]?.let { AppLanguage.fromCode(it) } ?: defaults.language
+                language = m["language"]?.let { AppLanguage.fromCode(it) } ?: defaults.language,
+                noiseSuppression = m["noiseSuppression"]?.toBooleanStrictOrNull() ?: defaults.noiseSuppression,
+                mirrorHorizontal = m["mirrorHorizontal"]?.toBooleanStrictOrNull() ?: defaults.mirrorHorizontal,
+                mirrorVertical = m["mirrorVertical"]?.toBooleanStrictOrNull() ?: defaults.mirrorVertical,
+                brightness = (m["brightness"]?.toFloatOrNull() ?: defaults.brightness).coerceIn(-0.5f, 0.5f),
+                contrast = (m["contrast"]?.toFloatOrNull() ?: defaults.contrast).coerceIn(0.5f, 1.8f)
             )
         }
     }
@@ -102,7 +117,12 @@ fun StreamState.toPersisted(): PersistedSettings = PersistedSettings(
     authEnabled = authEnabled,
     authToken = authToken,
     usbOnlyMode = usbOnlyMode,
-    language = language
+    language = language,
+    noiseSuppression = noiseSuppression,
+    mirrorHorizontal = mirrorHorizontal,
+    mirrorVertical = mirrorVertical,
+    brightness = brightness,
+    contrast = contrast
 )
 
 fun StreamState.withPersisted(p: PersistedSettings): StreamState = copy(
@@ -127,5 +147,10 @@ fun StreamState.withPersisted(p: PersistedSettings): StreamState = copy(
     authEnabled = p.authEnabled,
     authToken = p.authToken,
     usbOnlyMode = p.usbOnlyMode,
-    language = p.language
+    language = p.language,
+    noiseSuppression = p.noiseSuppression,
+    mirrorHorizontal = p.mirrorHorizontal,
+    mirrorVertical = p.mirrorVertical,
+    brightness = p.brightness.coerceIn(-0.5f, 0.5f),
+    contrast = p.contrast.coerceIn(0.5f, 1.8f)
 )

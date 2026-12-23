@@ -111,6 +111,8 @@ struct OpenDroidCamApp {
     exposure_val: i32,
     quality_val: u32,
     bitrate_val: u32,
+    brightness_val: f32,
+    contrast_val: f32,
     last_status_poll: Instant,
 
     shared: SharedState,
@@ -140,6 +142,8 @@ impl OpenDroidCamApp {
             exposure_val: 0,
             quality_val: 80,
             bitrate_val: 10,
+            brightness_val: 0.0,
+            contrast_val: 1.0,
             last_status_poll: Instant::now() - Duration::from_secs(10),
             shared: SharedState::new(),
             preview_tex: None,
@@ -504,6 +508,8 @@ impl eframe::App for OpenDroidCamApp {
             self.exposure_val = st.exposure;
             self.quality_val = st.quality.clamp(40, 95);
             self.bitrate_val = st.bitrate.clamp(2, 25);
+            self.brightness_val = st.brightness.clamp(-0.5, 0.5);
+            self.contrast_val = st.contrast.clamp(0.5, 1.8);
         }
 
         // Upload newest preview frame to GPU texture
@@ -837,6 +843,22 @@ impl eframe::App for OpenDroidCamApp {
                         }
                     });
 
+                    // Brightness & Contrast
+                    ui.horizontal(|ui| {
+                        ui.label(self.t("Brightness:", "Độ sáng:"));
+                        let resp = ui.add(egui::Slider::new(&mut self.brightness_val, -0.5..=0.5).fixed_decimals(2));
+                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                            self.send_ctl_async(ctx, "brightness", Some(&format!("{:.2}", self.brightness_val)));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(self.t("Contrast:", "Tương phản:"));
+                        let resp = ui.add(egui::Slider::new(&mut self.contrast_val, 0.5..=1.8).fixed_decimals(2));
+                        if resp.drag_stopped() || (resp.changed() && !ctx.input(|i| i.pointer.any_down())) {
+                            self.send_ctl_async(ctx, "contrast", Some(&format!("{:.2}", self.contrast_val)));
+                        }
+                    });
+
                     // White Balance
                     ui.horizontal(|ui| {
                         ui.label(self.t("White Bal:", "Cân bằng trắng:"));
@@ -872,6 +894,18 @@ impl eframe::App for OpenDroidCamApp {
                         }
                         if ui.selectable_label(st.blackout, "OLED Off").clicked() {
                             self.send_ctl_async(ctx, "blackout", Some(if st.blackout { "0" } else { "1" }));
+                        }
+                        if ui.selectable_label(st.mirror_h, self.t("Mirror H", "Lật ngang")).clicked() {
+                            self.send_ctl_async(ctx, "mirror_h", Some(if st.mirror_h { "0" } else { "1" }));
+                        }
+                        if ui.selectable_label(st.mirror_v, self.t("Flip V", "Lật dọc")).clicked() {
+                            self.send_ctl_async(ctx, "mirror_v", Some(if st.mirror_v { "0" } else { "1" }));
+                        }
+                        if ui.selectable_label(st.noise_suppression, self.t("Noise Supp", "Khử ồn")).clicked() {
+                            self.send_ctl_async(ctx, "noise_suppression", Some(if st.noise_suppression { "0" } else { "1" }));
+                        }
+                        if ui.selectable_label(st.privacy_paused, self.t("Privacy", "Tạm ẩn")).clicked() {
+                            self.send_ctl_async(ctx, "privacy", Some(if st.privacy_paused { "0" } else { "1" }));
                         }
                     });
 

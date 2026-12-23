@@ -140,6 +140,18 @@ pub(crate) struct PhoneStatus {
     pub bitrate: u32,
     #[serde(default)]
     pub blackout: bool,
+    #[serde(default = "default_true")]
+    pub noise_suppression: bool,
+    #[serde(default)]
+    pub mirror_h: bool,
+    #[serde(default)]
+    pub mirror_v: bool,
+    #[serde(default)]
+    pub brightness: f32,
+    #[serde(default = "default_zoom")]
+    pub contrast: f32,
+    #[serde(default)]
+    pub privacy_paused: bool,
     #[serde(default)]
     pub battery: u32,
     #[serde(default)]
@@ -148,6 +160,10 @@ pub(crate) struct PhoneStatus {
 
 fn default_zoom() -> f32 {
     1.0
+}
+
+fn default_true() -> bool {
+    true
 }
 
 const MAX_WIDTH: u32 = 7680;

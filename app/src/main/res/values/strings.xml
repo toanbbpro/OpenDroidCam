@@ -93,4 +93,11 @@
     <string name="qr_dialog_desc">Scan with another device or phone camera to open the Web Remote Dashboard:</string>
     <string name="qr_include_pin">Include PIN token in QR</string>
     <string name="btn_close">Close</string>
+
+    <string name="mirror_h">Mirror H</string>
+    <string name="mirror_v">Flip V</string>
+    <string name="noise_suppress">Noise Suppress</string>
+    <string name="privacy_pause">Privacy Pause</string>
+    <string name="brightness_fmt">Brightness: %1$s</string>
+    <string name="contrast_fmt">Contrast: %1$s</string>
 </resources>

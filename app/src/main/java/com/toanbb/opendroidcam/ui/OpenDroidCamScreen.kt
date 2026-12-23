@@ -205,7 +205,13 @@ fun OpenDroidCamScreen(
                         onAwbLockToggle = { service?.setAwbLock(!state.awbLock) },
                         onStabilizationToggle = { service?.setStabilization(!state.stabilization) },
                         onZoomChange = { service?.setZoom(it) },
-                        onExposureChange = { service?.setExposure(it) }
+                        onExposureChange = { service?.setExposure(it) },
+                        onMirrorHToggle = { service?.setMirrorHorizontal(!state.mirrorHorizontal) },
+                        onMirrorVToggle = { service?.setMirrorVertical(!state.mirrorVertical) },
+                        onNoiseSuppressionToggle = { service?.setNoiseSuppression(!state.noiseSuppression) },
+                        onPrivacyToggle = { service?.setPrivacyPaused(!state.privacyPaused) },
+                        onBrightnessChange = { service?.setBrightness(it) },
+                        onContrastChange = { service?.setContrast(it) }
                     )
                 }
 
@@ -702,7 +708,13 @@ private fun CameraTuningPanel(
     onAwbLockToggle: () -> Unit,
     onStabilizationToggle: () -> Unit,
     onZoomChange: (Float) -> Unit,
-    onExposureChange: (Int) -> Unit
+    onExposureChange: (Int) -> Unit,
+    onMirrorHToggle: () -> Unit,
+    onMirrorVToggle: () -> Unit,
+    onNoiseSuppressionToggle: () -> Unit,
+    onPrivacyToggle: () -> Unit,
+    onBrightnessChange: (Float) -> Unit,
+    onContrastChange: (Float) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -800,6 +812,56 @@ private fun CameraTuningPanel(
                     )
                 }
             }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = state.mirrorHorizontal,
+                    onClick = onMirrorHToggle,
+                    label = { Text(tr(R.string.mirror_h), fontSize = 12.sp) }
+                )
+                FilterChip(
+                    selected = state.mirrorVertical,
+                    onClick = onMirrorVToggle,
+                    label = { Text(tr(R.string.mirror_v), fontSize = 12.sp) }
+                )
+                FilterChip(
+                    selected = state.noiseSuppression,
+                    onClick = onNoiseSuppressionToggle,
+                    label = { Text(tr(R.string.noise_suppress), fontSize = 12.sp) }
+                )
+                FilterChip(
+                    selected = state.privacyPaused,
+                    onClick = onPrivacyToggle,
+                    label = { Text(tr(R.string.privacy_pause), fontSize = 12.sp) }
+                )
+            }
+
+            Text(
+                text = tr(R.string.brightness_fmt, String.format(Locale.US, "%+.2f", state.brightness)),
+                color = Color.White,
+                fontSize = 12.sp
+            )
+            Slider(
+                value = state.brightness,
+                onValueChange = onBrightnessChange,
+                valueRange = -0.5f..0.5f
+            )
+
+            Text(
+                text = tr(R.string.contrast_fmt, String.format(Locale.US, "%.2fx", state.contrast)),
+                color = Color.White,
+                fontSize = 12.sp
+            )
+            Slider(
+                value = state.contrast,
+                onValueChange = onContrastChange,
+                valueRange = 0.5f..1.8f
+            )
 
             if (state.supportsManualFocus) {
                 Row(
