@@ -100,4 +100,14 @@
     <string name="privacy_pause">Tạm ẩn Cam</string>
     <string name="brightness_fmt">Độ sáng: %1$s</string>
     <string name="contrast_fmt">Tương phản: %1$s</string>
+
+    <string name="cd_pip">Thu nhỏ PiP</string>
+    <string name="thermal_warning_fmt">Nhiệt độ máy cao (%1$s°C) — nên giảm độ phân giải hoặc FPS</string>
+    <string name="idle_power_save">Tiết kiệm pin khi chờ (5 FPS nếu chưa có người xem)</string>
+    <string name="onboarding_title">Hướng dẫn nhanh 3 bước</string>
+    <string name="onboarding_step1">1. Kết nối điện thoại và máy tính cùng Wi-Fi, hoặc cắm cáp USB (ADB).</string>
+    <string name="onboarding_step2">2. Mở Open Droid Cam Client trên Windows/macOS hoặc quét mã QR bằng trình duyệt.</string>
+    <string name="onboarding_step3">3. Bấm Bắt đầu phát ở bên dưới để dùng điện thoại làm webcam 4K / 1080p.</string>
+    <string name="onboarding_done">Đã hiểu</string>
+    <string name="show_quick_guide">Xem hướng dẫn nhanh</string>
 </resources>

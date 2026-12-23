@@ -1,14 +1,17 @@
 package com.toanbb.opendroidcam
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -36,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private var isBound = false
     private var hasPermissions by mutableStateOf(false)
     private var autostartPending = false
+    private var isInPipMode by mutableStateOf(false)
 
     private val requiredPermissions: Array<String>
         get() = buildList {
@@ -128,11 +132,40 @@ class MainActivity : ComponentActivity() {
                 OpenDroidCamScreen(
                     state = state,
                     hasPermissions = hasPermissions,
+                    isInPipMode = isInPipMode,
                     onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
                     onPickBackgroundImage = { bgImagePickerLauncher.launch("image/*") },
+                    onEnterPip = { enterPipMode() },
                     service = streamingService
                 )
             }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (streamingService?.state?.value?.isStreaming == true) {
+            enterPipMode()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
+    private fun enterPipMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            runCatching { enterPictureInPictureMode(params) }
         }
     }
 

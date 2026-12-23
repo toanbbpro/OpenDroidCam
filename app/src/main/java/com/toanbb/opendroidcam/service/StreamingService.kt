@@ -147,6 +147,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
                         activeAudioClients = audioClients
                     )
                 }
+                updateEffectiveFps()
             }
         )
 
@@ -208,10 +209,14 @@ class StreamingService : LifecycleService(), ServerControlCallback {
 
         lifecycleScope.launch {
             while (isActive) {
+                val tempC = NetworkUtils.getBatteryTemperatureC(this@StreamingService)
+                val hot = NetworkUtils.isThermalWarning(this@StreamingService, tempC)
                 _state.update {
                     it.copy(
                         ipAddress = NetworkUtils.getLocalIpAddress(),
-                        batteryPercent = NetworkUtils.getBatteryPercent(this@StreamingService)
+                        batteryPercent = NetworkUtils.getBatteryPercent(this@StreamingService),
+                        batteryTempC = tempC,
+                        thermalWarning = hot
                     )
                 }
                 delay(5000)
@@ -278,6 +283,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
         httpServer.start(lifecycleScope, current.port, current.usbOnlyMode)
         discoveryBroadcaster.start(lifecycleScope)
         _state.update { it.copy(isStreaming = true, errorMessage = null) }
+        updateEffectiveFps()
     }
 
     fun stopStreaming() {
@@ -296,6 +302,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
                 activeAudioClients = 0
             )
         }
+        updateEffectiveFps()
     }
 
     fun toggleStreaming() {
@@ -372,6 +379,7 @@ class StreamingService : LifecycleService(), ServerControlCallback {
     override fun onH264ClientCountChanged(count: Int) {
         val safeCount = count.coerceAtLeast(0)
         _state.update { it.copy(activeH264Clients = safeCount) }
+        updateEffectiveFps()
         synchronized(h264Lock) {
             if (safeCount > 0 && h264Encoder == null) {
                 val s = _state.value
@@ -628,6 +636,21 @@ class StreamingService : LifecycleService(), ServerControlCallback {
     fun setPrivacyPaused(enabled: Boolean) {
         cameraController.privacyPaused = enabled
         _state.update { it.copy(privacyPaused = enabled) }
+    }
+
+    fun setIdlePowerSave(enabled: Boolean) {
+        _state.update { it.copy(idlePowerSave = enabled) }
+        updateEffectiveFps()
+    }
+
+    fun markOnboardingSeen(seen: Boolean = true) {
+        _state.update { it.copy(onboardingSeen = seen) }
+    }
+
+    private fun updateEffectiveFps() {
+        val s = _state.value
+        val idle = s.isStreaming && s.idlePowerSave && s.activeVideoClients == 0 && s.activeH264Clients == 0
+        cameraController.targetFps = if (idle) 5 else s.targetFps
     }
 
     fun setKeepScreenOn(enabled: Boolean) {

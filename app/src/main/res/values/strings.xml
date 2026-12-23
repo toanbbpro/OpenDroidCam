@@ -100,4 +100,14 @@
     <string name="privacy_pause">Privacy Pause</string>
     <string name="brightness_fmt">Brightness: %1$s</string>
     <string name="contrast_fmt">Contrast: %1$s</string>
+
+    <string name="cd_pip">Picture-in-Picture</string>
+    <string name="thermal_warning_fmt">High device temperature (%1$s°C) — consider lowering resolution or FPS</string>
+    <string name="idle_power_save">Idle Power Saving (5 FPS when no viewer)</string>
+    <string name="onboarding_title">Quick Start Guide</string>
+    <string name="onboarding_step1">1. Connect your phone and PC to the same Wi-Fi, or plug in via USB (ADB).</string>
+    <string name="onboarding_step2">2. Open the Open Droid Cam Desktop Client (Windows / macOS) or scan the QR code from any browser.</string>
+    <string name="onboarding_step3">3. Tap Start Stream below to turn your phone into a 4K / 1080p webcam.</string>
+    <string name="onboarding_done">Got it</string>
+    <string name="show_quick_guide">Show Quick Start Guide</string>
 </resources>

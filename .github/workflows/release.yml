@@ -146,25 +146,63 @@ jobs:
           cargo test
           cargo build --release
 
-      - name: Package macOS client archive
+      - name: Package macOS client DMG and PKG
         shell: bash
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.0.4"
+            VERSION="1.1.0"
           fi
           ARCH="$(uname -m)"
-          mkdir -p dist/pkg
-          cp client/target/release/opendroidcam-client dist/pkg/
-          cp LICENSE dist/pkg/
-          tar -czf "dist/OpenDroidCam-Client-v${VERSION}-macos-${ARCH}.tar.gz" -C dist/pkg .
+          APP_NAME="OpenDroidCam Client"
+          APP_DIR="dist/${APP_NAME}.app"
+          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+          cp client/target/release/opendroidcam-client "${APP_DIR}/Contents/MacOS/opendroidcam-client"
+          chmod +x "${APP_DIR}/Contents/MacOS/opendroidcam-client"
 
-      - name: Upload macOS client artifact
+          ICONSET="dist/AppIcon.iconset"
+          mkdir -p "${ICONSET}"
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz docs/logo.png --out "${ICONSET}/icon_${sz}x${sz}.png" >/dev/null
+            sips -z $((sz*2)) $((sz*2)) docs/logo.png --out "${ICONSET}/icon_${sz}x${sz}@2x.png" >/dev/null
+          done
+          iconutil -c icns "${ICONSET}" -o "${APP_DIR}/Contents/Resources/AppIcon.icns"
+
+          cat > "${APP_DIR}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Open Droid Cam</string>
+            <key>CFBundleDisplayName</key><string>Open Droid Cam</string>
+            <key>CFBundleIdentifier</key><string>com.toanbb.opendroidcam.client</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleExecutable</key><string>opendroidcam-client</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+
+          mkdir -p dist/dmg_stage
+          cp -R "${APP_DIR}" dist/dmg_stage/
+          cp LICENSE dist/dmg_stage/
+          ln -s /Applications dist/dmg_stage/Applications
+          hdiutil create -volname "Open Droid Cam" -srcfolder dist/dmg_stage -ov -format UDZO "dist/OpenDroidCam-Client-v${VERSION}-macos-${ARCH}.dmg"
+
+          pkgbuild --component "${APP_DIR}" --install-location /Applications --identifier com.toanbb.opendroidcam.client --version "${VERSION}" "dist/OpenDroidCam-Client-v${VERSION}-macos-${ARCH}.pkg"
+
+      - name: Upload macOS client artifacts
         uses: actions/upload-artifact@v4
         with:
           name: macos-client
-          path: dist/*.tar.gz
+          path: |
+            dist/*.dmg
+            dist/*.pkg
 
   release:
     name: Publish GitHub Release

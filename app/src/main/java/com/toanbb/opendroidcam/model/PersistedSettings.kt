@@ -27,7 +27,9 @@ data class PersistedSettings(
     val mirrorHorizontal: Boolean = false,
     val mirrorVertical: Boolean = false,
     val brightness: Float = 0f,
-    val contrast: Float = 1f
+    val contrast: Float = 1f,
+    val idlePowerSave: Boolean = true,
+    val onboardingSeen: Boolean = false
 ) {
     fun toMap(): Map<String, String> = mapOf(
         "cameraId" to cameraId,
@@ -56,7 +58,9 @@ data class PersistedSettings(
         "mirrorHorizontal" to mirrorHorizontal.toString(),
         "mirrorVertical" to mirrorVertical.toString(),
         "brightness" to brightness.toString(),
-        "contrast" to contrast.toString()
+        "contrast" to contrast.toString(),
+        "idlePowerSave" to idlePowerSave.toString(),
+        "onboardingSeen" to onboardingSeen.toString()
     )
 
     companion object {
@@ -89,7 +93,9 @@ data class PersistedSettings(
                 mirrorHorizontal = m["mirrorHorizontal"]?.toBooleanStrictOrNull() ?: defaults.mirrorHorizontal,
                 mirrorVertical = m["mirrorVertical"]?.toBooleanStrictOrNull() ?: defaults.mirrorVertical,
                 brightness = (m["brightness"]?.toFloatOrNull() ?: defaults.brightness).coerceIn(-0.5f, 0.5f),
-                contrast = (m["contrast"]?.toFloatOrNull() ?: defaults.contrast).coerceIn(0.5f, 1.8f)
+                contrast = (m["contrast"]?.toFloatOrNull() ?: defaults.contrast).coerceIn(0.5f, 1.8f),
+                idlePowerSave = m["idlePowerSave"]?.toBooleanStrictOrNull() ?: defaults.idlePowerSave,
+                onboardingSeen = m["onboardingSeen"]?.toBooleanStrictOrNull() ?: defaults.onboardingSeen
             )
         }
     }
@@ -122,7 +128,9 @@ fun StreamState.toPersisted(): PersistedSettings = PersistedSettings(
     mirrorHorizontal = mirrorHorizontal,
     mirrorVertical = mirrorVertical,
     brightness = brightness,
-    contrast = contrast
+    contrast = contrast,
+    idlePowerSave = idlePowerSave,
+    onboardingSeen = onboardingSeen
 )
 
 fun StreamState.withPersisted(p: PersistedSettings): StreamState = copy(
@@ -152,5 +160,7 @@ fun StreamState.withPersisted(p: PersistedSettings): StreamState = copy(
     mirrorHorizontal = p.mirrorHorizontal,
     mirrorVertical = p.mirrorVertical,
     brightness = p.brightness.coerceIn(-0.5f, 0.5f),
-    contrast = p.contrast.coerceIn(0.5f, 1.8f)
+    contrast = p.contrast.coerceIn(0.5f, 1.8f),
+    idlePowerSave = p.idlePowerSave,
+    onboardingSeen = p.onboardingSeen
 )

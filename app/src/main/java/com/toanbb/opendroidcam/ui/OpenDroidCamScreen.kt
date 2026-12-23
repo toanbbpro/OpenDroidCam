@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
@@ -106,8 +107,10 @@ import java.util.Locale
 fun OpenDroidCamScreen(
     state: StreamState,
     hasPermissions: Boolean,
+    isInPipMode: Boolean = false,
     onRequestPermissions: () -> Unit,
     onPickBackgroundImage: () -> Unit,
+    onEnterPip: () -> Unit = {},
     service: StreamingService?
 ) {
     val baseContext = LocalContext.current
@@ -120,6 +123,7 @@ fun OpenDroidCamScreen(
         var showSettings by remember { mutableStateOf(false) }
         var showLensPicker by remember { mutableStateOf(false) }
         var showQrDialog by remember { mutableStateOf(false) }
+        var showGuideOverride by remember { mutableStateOf(false) }
 
         if (!hasPermissions) {
             PermissionGate(onRequestPermissions = onRequestPermissions)
@@ -149,35 +153,52 @@ fun OpenDroidCamScreen(
                 }
             }
 
-            TopStatusBar(
-                state = state,
-                onOpenSettings = { showSettings = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+            if (!isInPipMode) {
+                TopStatusBar(
+                    state = state,
+                    onOpenSettings = { showSettings = true },
+                    onEnterPip = onEnterPip,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                            )
                         )
-                    )
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            )
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))
+                            )
                         )
-                    )
-                    .navigationBarsPadding()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                state.errorMessage?.let { err ->
+                        .navigationBarsPadding()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (state.thermalWarning) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF78350F).copy(alpha = 0.92f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = tr(R.string.thermal_warning_fmt, String.format(Locale.US, "%.1f", state.batteryTempC)),
+                                color = Color(0xFFFDE68A),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    state.errorMessage?.let { err ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFF7F1D1D).copy(alpha = 0.92f),
@@ -284,6 +305,16 @@ fun OpenDroidCamScreen(
                     }
                 }
             }
+            } // end if (!isInPipMode)
+        }
+
+        if (!isInPipMode && (!state.onboardingSeen || showGuideOverride)) {
+            QuickStartGuideDialog(
+                onDismiss = {
+                    showGuideOverride = false
+                    service?.markOnboardingSeen(true)
+                }
+            )
         }
 
         if (showQrDialog) {
@@ -340,12 +371,17 @@ fun OpenDroidCamScreen(
                 onBitrateChange = { service?.setH264BitrateMbps(it) },
                 onOrientationChange = { service?.setOrientation(it) },
                 onKeepScreenOnChange = { service?.setKeepScreenOn(it) },
+                onIdlePowerSaveChange = { service?.setIdlePowerSave(it) },
                 onUsbOnlyChange = { service?.setUsbOnlyMode(it) },
                 onAuthEnabledChange = { service?.setAuthEnabled(it) },
                 onAuthTokenChange = { service?.setAuthToken(it) },
                 onRegeneratePin = { service?.regeneratePin() },
                 onSavePreset = { service?.savePreset(it) },
                 onLoadPreset = { service?.loadPreset(it) },
+                onShowGuide = {
+                    showSettings = false
+                    showGuideOverride = true
+                },
                 onResetDefaults = { service?.resetToDefaults() }
             )
         }
@@ -386,6 +422,7 @@ private fun CameraPreviewSurface(
 private fun TopStatusBar(
     state: StreamState,
     onOpenSettings: () -> Unit,
+    onEnterPip: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val totalClients = state.activeVideoClients + state.activeH264Clients
@@ -463,6 +500,15 @@ private fun TopStatusBar(
                 fontSize = 12.sp
             )
             Spacer(modifier = Modifier.width(2.dp))
+            if (state.isStreaming) {
+                IconButton(onClick = onEnterPip) {
+                    Icon(
+                        imageVector = Icons.Default.PictureInPictureAlt,
+                        contentDescription = tr(R.string.cd_pip),
+                        tint = Color.White
+                    )
+                }
+            }
             IconButton(onClick = onOpenSettings) {
                 Icon(
                     imageVector = Icons.Default.Settings,
@@ -930,12 +976,14 @@ private fun SettingsBottomSheet(
     onBitrateChange: (Int) -> Unit,
     onOrientationChange: (StreamOrientation) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
+    onIdlePowerSaveChange: (Boolean) -> Unit,
     onUsbOnlyChange: (Boolean) -> Unit,
     onAuthEnabledChange: (Boolean) -> Unit,
     onAuthTokenChange: (String) -> Unit,
     onRegeneratePin: () -> Unit,
     onSavePreset: (Int) -> Unit,
     onLoadPreset: (Int) -> Unit,
+    onShowGuide: () -> Unit,
     onResetDefaults: () -> Unit
 ) {
     var portInput by remember(state.port) { mutableStateOf(state.port.toString()) }
@@ -1057,6 +1105,18 @@ private fun SettingsBottomSheet(
                 )
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(tr(R.string.idle_power_save), modifier = Modifier.weight(1f))
+                Switch(
+                    checked = state.idlePowerSave,
+                    onCheckedChange = onIdlePowerSaveChange
+                )
+            }
+
             HorizontalDivider()
             Text(tr(R.string.security_section), style = MaterialTheme.typography.titleMedium)
 
@@ -1134,16 +1194,45 @@ private fun SettingsBottomSheet(
                 }
             }
 
-            TextButton(
-                onClick = onResetDefaults,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(tr(R.string.reset_defaults))
+                OutlinedButton(onClick = onShowGuide) {
+                    Text(tr(R.string.show_quick_guide))
+                }
+                TextButton(
+                    onClick = onResetDefaults,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(tr(R.string.reset_defaults))
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+}
+
+@Composable
+private fun QuickStartGuideDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr(R.string.onboarding_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr(R.string.onboarding_step1), style = MaterialTheme.typography.bodyMedium)
+                Text(tr(R.string.onboarding_step2), style = MaterialTheme.typography.bodyMedium)
+                Text(tr(R.string.onboarding_step3), style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(tr(R.string.onboarding_done))
+            }
+        }
+    )
 }
 
 @Composable
