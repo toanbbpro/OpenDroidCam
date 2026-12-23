@@ -4,6 +4,7 @@ mod chroma;
 mod discovery;
 mod gui;
 mod mjpeg;
+mod updater;
 mod vcam;
 
 use chroma::{apply_chroma_key, ChromaBackground};

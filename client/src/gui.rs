@@ -1,6 +1,7 @@
 use crate::chroma::{apply_chroma_key, ChromaBackground};
 use crate::discovery::{discover_devices, DiscoveredDevice};
 use crate::mjpeg::MjpegReader;
+use crate::updater::{check_github_update, download_and_launch_update, open_url, UpdateInfo};
 use crate::vcam::{BackendChoice, VirtualCamOutput};
 use crate::{
     build_base_url, build_http_agent, decode_jpeg_rgb, ensure_vcam, fetch_status, http_get,
@@ -71,6 +72,38 @@ impl SharedState {
             *g = msg.into();
         }
     }
+}
+
+const PLAY_STORE_URL: &str = "https://play.google.com/store/apps/details?id=com.toanbb.opendroidcam";
+const RELEASES_PAGE_URL: &str = "https://github.com/toanbbpro/OpenDroidCam/releases";
+
+fn build_play_qr_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let code = qrcode::QrCode::new(PLAY_STORE_URL.as_bytes()).ok()?;
+    let w = code.width();
+    let margin = 2usize;
+    let scale = 4usize;
+    let total = (w + margin * 2) * scale;
+    let mut rgb = vec![255u8; total * total * 3];
+
+    for y in 0..w {
+        for x in 0..w {
+            if code[(x, y)] == qrcode::Color::Dark {
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        let px = (x + margin) * scale + sx;
+                        let py = (y + margin) * scale + sy;
+                        let idx = (py * total + px) * 3;
+                        rgb[idx] = 15;
+                        rgb[idx + 1] = 23;
+                        rgb[idx + 2] = 42;
+                    }
+                }
+            }
+        }
+    }
+
+    let img = egui::ColorImage::from_rgb([total, total], &rgb);
+    Some(ctx.load_texture("mobile_qr", img, egui::TextureOptions::NEAREST))
 }
 
 fn load_window_icon() -> Option<egui::IconData> {
@@ -177,6 +210,12 @@ struct OpenDroidCamApp {
 
     shared: SharedState,
     preview_tex: Option<egui::TextureHandle>,
+    mobile_qr_tex: Option<egui::TextureHandle>,
+    show_qr_modal: bool,
+    update_info: Arc<Mutex<Option<UpdateInfo>>>,
+    checking_update: Arc<AtomicBool>,
+    updating: Arc<AtomicBool>,
+    update_status: Arc<Mutex<Option<String>>>,
     stream_thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -188,6 +227,8 @@ impl OpenDroidCamApp {
         visuals.window_fill = egui::Color32::from_rgb(17, 24, 39);
         visuals.extreme_bg_color = egui::Color32::from_rgb(15, 23, 42);
         cc.egui_ctx.set_visuals(visuals);
+
+        let mobile_qr_tex = build_play_qr_texture(&cc.egui_ctx);
 
         let app = Self {
             lang: args.lang,
@@ -208,10 +249,17 @@ impl OpenDroidCamApp {
             last_status_poll: Instant::now() - Duration::from_secs(10),
             shared: SharedState::new(),
             preview_tex: None,
+            mobile_qr_tex,
+            show_qr_modal: false,
+            update_info: Arc::new(Mutex::new(None)),
+            checking_update: Arc::new(AtomicBool::new(false)),
+            updating: Arc::new(AtomicBool::new(false)),
+            update_status: Arc::new(Mutex::new(None)),
             stream_thread: None,
         };
 
         app.trigger_scan(&cc.egui_ctx);
+        app.trigger_update_check(&cc.egui_ctx, true);
         app
     }
 
@@ -233,6 +281,91 @@ impl OpenDroidCamApp {
         } else {
             validate_token(Some(t)).ok().flatten()
         }
+    }
+
+    fn trigger_update_check(&self, ctx: &egui::Context, silent: bool) {
+        if self.checking_update.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let info_arc = Arc::clone(&self.update_info);
+        let checking = Arc::clone(&self.checking_update);
+        let status_arc = Arc::clone(&self.update_status);
+        let ctx = ctx.clone();
+        let lang = self.lang;
+        if !silent {
+            if let Ok(mut s) = status_arc.lock() {
+                *s = Some(match lang {
+                    ClientLang::En => "Checking GitHub...".to_string(),
+                    ClientLang::Vi => "Đang kiểm tra GitHub...".to_string(),
+                });
+            }
+        }
+        thread::spawn(move || {
+            match check_github_update() {
+                Ok(Some(info)) => {
+                    if let Ok(mut g) = info_arc.lock() {
+                        *g = Some(info.clone());
+                    }
+                    if let Ok(mut s) = status_arc.lock() {
+                        *s = Some(match lang {
+                            ClientLang::En => format!("New version {} available!", info.latest_version),
+                            ClientLang::Vi => format!("Đã có bản mới {}!", info.latest_version),
+                        });
+                    }
+                }
+                Ok(None) if !silent => {
+                    if let Ok(mut s) = status_arc.lock() {
+                        *s = Some(match lang {
+                            ClientLang::En => format!("Up to date (v{})", env!("CARGO_PKG_VERSION")),
+                            ClientLang::Vi => format!("Đang là bản mới nhất (v{})", env!("CARGO_PKG_VERSION")),
+                        });
+                    }
+                }
+                Err(e) if !silent => {
+                    if let Ok(mut s) = status_arc.lock() {
+                        *s = Some(e);
+                    }
+                }
+                _ => {}
+            }
+            checking.store(false, Ordering::SeqCst);
+            ctx.request_repaint();
+        });
+    }
+
+    fn trigger_install_update(&self, ctx: &egui::Context, info: UpdateInfo) {
+        if self.updating.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let updating = Arc::clone(&self.updating);
+        let status_arc = Arc::clone(&self.update_status);
+        let ctx = ctx.clone();
+        let lang = self.lang;
+        if let Ok(mut s) = status_arc.lock() {
+            *s = Some(match lang {
+                ClientLang::En => format!("Downloading {}...", info.asset_name),
+                ClientLang::Vi => format!("Đang tải {}...", info.asset_name),
+            });
+        }
+        thread::spawn(move || {
+            match download_and_launch_update(&info) {
+                Ok(_) => {
+                    if let Ok(mut s) = status_arc.lock() {
+                        *s = Some(match lang {
+                            ClientLang::En => "Installer launched!".to_string(),
+                            ClientLang::Vi => "Đã mở trình cài đặt!".to_string(),
+                        });
+                    }
+                }
+                Err(e) => {
+                    if let Ok(mut s) = status_arc.lock() {
+                        *s = Some(e);
+                    }
+                }
+            }
+            updating.store(false, Ordering::SeqCst);
+            ctx.request_repaint();
+        });
     }
 
     fn trigger_scan(&self, ctx: &egui::Context) {
@@ -621,6 +754,34 @@ impl eframe::App for OpenDroidCamApp {
                         };
                     }
 
+                    if ui.button(self.t("App QR", "QR App")).clicked() {
+                        self.show_qr_modal = !self.show_qr_modal;
+                    }
+
+                    let pending_update = self.update_info.lock().ok().and_then(|g| g.clone());
+                    let is_checking = self.checking_update.load(Ordering::SeqCst);
+                    let is_updating = self.updating.load(Ordering::SeqCst);
+                    if let Some(up) = pending_update {
+                        let btn = egui::Button::new(
+                            egui::RichText::new(format!("Update {}", up.latest_version))
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(egui::Color32::from_rgb(22, 163, 74));
+                        if ui.add_enabled(!is_updating, btn).clicked() {
+                            self.trigger_install_update(ctx, up);
+                        }
+                    } else {
+                        let lbl = if is_checking {
+                            self.t("Checking...", "Đang kiểm...")
+                        } else {
+                            self.t("Check Update", "Kiểm tra cập nhật")
+                        };
+                        if ui.add_enabled(!is_checking, egui::Button::new(lbl)).clicked() {
+                            self.trigger_update_check(ctx, false);
+                        }
+                    }
+
                     let (badge_text, badge_color) = if is_streaming && metrics.vcam_active {
                         ("LIVE + VirtualCam", egui::Color32::from_rgb(34, 197, 94))
                     } else if is_streaming {
@@ -631,6 +792,9 @@ impl eframe::App for OpenDroidCamApp {
                     ui.colored_label(badge_color, format!("● {badge_text}"));
                 });
             });
+            if let Some(up_msg) = self.update_status.lock().ok().and_then(|g| g.clone()) {
+                ui.label(egui::RichText::new(up_msg).small().color(egui::Color32::from_rgb(125, 211, 252)));
+            }
             ui.add_space(4.0);
         });
 
@@ -1007,17 +1171,86 @@ impl eframe::App for OpenDroidCamApp {
                     ui.image((tex.id(), draw_size));
                 });
             } else {
-                ui.centered_and_justified(|ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space((avail.y * 0.16).max(20.0));
                     ui.label(
                         egui::RichText::new(self.t(
                             "Select a discovered device on the left and click ▶ Start Stream",
                             "Chọn thiết bị bên trái rồi bấm ▶ Bắt đầu phát",
                         ))
                         .size(16.0)
-                        .color(egui::Color32::from_rgb(148, 163, 184)),
+                        .color(egui::Color32::from_rgb(203, 213, 225)),
                     );
+                    ui.add_space(20.0);
+
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgb(17, 24, 39))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(51, 65, 85)))
+                        .rounding(14.0)
+                        .inner_margin(18.0)
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.strong(self.t(
+                                    "Don't have the Android app yet?",
+                                    "Chưa cài app trên điện thoại?",
+                                ));
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(self.t(
+                                        "Scan this QR code to install Open Droid Cam from Google Play",
+                                        "Quét mã QR này để tải Open Droid Cam trên Google Play",
+                                    ))
+                                    .small()
+                                    .color(egui::Color32::from_rgb(148, 163, 184)),
+                                );
+                                ui.add_space(10.0);
+                                if let Some(qr_tex) = &self.mobile_qr_tex {
+                                    ui.image((qr_tex.id(), egui::vec2(148.0, 148.0)));
+                                }
+                                ui.add_space(10.0);
+                                ui.horizontal(|ui| {
+                                    if ui.button("Google Play").clicked() {
+                                        let _ = open_url(PLAY_STORE_URL);
+                                    }
+                                    if ui.button("GitHub APK").clicked() {
+                                        let _ = open_url(RELEASES_PAGE_URL);
+                                    }
+                                });
+                            });
+                        });
                 });
             }
         });
+
+        if self.show_qr_modal {
+            let mut open = self.show_qr_modal;
+            egui::Window::new(self.t("Download Mobile App", "Tải app điện thoại"))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(self.t(
+                            "Scan with your Android phone:",
+                            "Quét bằng điện thoại Android:",
+                        ));
+                        ui.add_space(8.0);
+                        if let Some(qr_tex) = &self.mobile_qr_tex {
+                            ui.image((qr_tex.id(), egui::vec2(180.0, 180.0)));
+                        }
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Google Play").clicked() {
+                                let _ = open_url(PLAY_STORE_URL);
+                            }
+                            if ui.button("GitHub APK").clicked() {
+                                let _ = open_url(RELEASES_PAGE_URL);
+                            }
+                        });
+                    });
+                });
+            self.show_qr_modal = open;
+        }
     }
 }

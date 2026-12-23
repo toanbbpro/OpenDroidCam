@@ -108,6 +108,9 @@
     <string name="onboarding_step1">1. Kết nối điện thoại và máy tính cùng Wi-Fi, hoặc cắm cáp USB (ADB).</string>
     <string name="onboarding_step2">2. Mở Open Droid Cam Client trên Windows/macOS hoặc quét mã QR bằng trình duyệt.</string>
     <string name="onboarding_step3">3. Bấm Bắt đầu phát ở bên dưới để dùng điện thoại làm webcam 4K / 1080p.</string>
-    <string name="onboarding_done">Đã hiểu</string>
+    <string name="onboarding_done">Bắt đầu ngay</string>
+    <string name="onboarding_next">Tiếp tục</string>
+    <string name="onboarding_back">Quay lại</string>
+    <string name="onboarding_choose_lang">Chọn ngôn ngữ hiển thị</string>
     <string name="show_quick_guide">Xem hướng dẫn nhanh</string>
 </resources>

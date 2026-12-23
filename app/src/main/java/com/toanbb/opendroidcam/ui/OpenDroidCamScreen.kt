@@ -310,6 +310,8 @@ fun OpenDroidCamScreen(
 
         if (!isInPipMode && (!state.onboardingSeen || showGuideOverride)) {
             QuickStartGuideDialog(
+                selectedLanguage = state.language,
+                onLanguageSelected = { service?.setLanguage(it) },
                 onDismiss = {
                     showGuideOverride = false
                     service?.markOnboardingSeen(true)
@@ -1216,20 +1218,101 @@ private fun SettingsBottomSheet(
 }
 
 @Composable
-private fun QuickStartGuideDialog(onDismiss: () -> Unit) {
+private fun QuickStartGuideDialog(
+    selectedLanguage: AppLanguage,
+    onLanguageSelected: (AppLanguage) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var step by remember { mutableStateOf(0) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(tr(R.string.onboarding_title)) },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_brand_logo),
+                        contentDescription = tr(R.string.app_name),
+                        modifier = Modifier.padding(3.dp)
+                    )
+                }
+                Text(
+                    text = if (step == 0) tr(R.string.onboarding_choose_lang) else tr(R.string.onboarding_title)
+                )
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr(R.string.onboarding_step1), style = MaterialTheme.typography.bodyMedium)
-                Text(tr(R.string.onboarding_step2), style = MaterialTheme.typography.bodyMedium)
-                Text(tr(R.string.onboarding_step3), style = MaterialTheme.typography.bodyMedium)
+                if (step == 0) {
+                    AppLanguage.entries.forEach { lang ->
+                        val label = when (lang) {
+                            AppLanguage.SYSTEM -> tr(R.string.lang_system)
+                            AppLanguage.EN -> tr(R.string.lang_en)
+                            AppLanguage.VI -> tr(R.string.lang_vi)
+                        }
+                        val selected = selectedLanguage == lang
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onLanguageSelected(lang) }
+                        ) {
+                            Text(
+                                text = label,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
+                } else {
+                    listOf(
+                        tr(R.string.onboarding_step1),
+                        tr(R.string.onboarding_step2),
+                        tr(R.string.onboarding_step3)
+                    ).forEach { line ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (step > 0) {
+                TextButton(onClick = { step = 0 }) {
+                    Text(tr(R.string.onboarding_back))
+                }
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss) {
-                Text(tr(R.string.onboarding_done))
+            Button(onClick = {
+                if (step == 0) {
+                    step = 1
+                } else {
+                    onDismiss()
+                }
+            }) {
+                Text(if (step == 0) tr(R.string.onboarding_next) else tr(R.string.onboarding_done))
             }
         }
     )
