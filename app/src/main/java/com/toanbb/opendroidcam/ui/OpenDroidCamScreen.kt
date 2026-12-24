@@ -594,33 +594,6 @@ private fun TopStatusBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFF0E1118).copy(alpha = 0.78f),
-                    border = BorderStroke(1.dp, Color(0xFF263044))
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.BatteryStd,
-                            contentDescription = tr(R.string.cd_battery),
-                            tint = Color(0xFF4ADE80),
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "${state.batteryPercent}%",
-                            color = Color(0xFFE2E8F0),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                Surface(
                     shape = CircleShape,
                     color = Color(0xFF0E1118).copy(alpha = 0.80f),
                     border = BorderStroke(1.dp, Color(0xFF263044)),
@@ -688,22 +661,51 @@ private fun TopStatusBar(
             }
         }
 
-        // Row 2: Compact telemetry strip (never collides with battery or settings)
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = Color(0xFF0E1118).copy(alpha = 0.72f),
-            border = BorderStroke(1.dp, Color(0xFF263044))
+        // Row 2: Right-aligned compact telemetry strip + battery below Settings icon
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
         ) {
-            Text(
-                text = "${state.resolution.label} • ${state.actualFps} FPS • ${tr(R.string.clients_count, totalClients)}",
-                color = Color(0xFFE2E8F0),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xFF0E1118).copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, Color(0xFF263044))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${state.resolution.label} • ${state.actualFps} FPS • ${tr(R.string.clients_count, totalClients)}",
+                        color = Color(0xFFE2E8F0),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BatteryStd,
+                            contentDescription = tr(R.string.cd_battery),
+                            tint = Color(0xFF4ADE80),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "${state.batteryPercent}%",
+                            color = Color(0xFFE2E8F0),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
         }
     }
 }
