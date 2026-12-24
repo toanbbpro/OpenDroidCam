@@ -57,7 +57,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.1.7"
+            VERSION="1.1.8"
           fi
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/OpenDroidCam-v${VERSION}-android.apk"
@@ -117,7 +117,7 @@ jobs:
       - name: Build Windows MSI installer
         shell: pwsh
         run: |
-          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '1.1.7' }
+          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '1.1.8' }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           wix build client/wix/OpenDroidCamClient.wxs `
             -d "Version=$version" `
@@ -164,7 +164,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.1.7"
+            VERSION="1.1.8"
           fi
           ARCH="$(uname -m)"
           APP_NAME="OpenDroidCam Client"

@@ -1475,10 +1475,10 @@ private fun SettingsBottomSheet(
             Text(tr(R.string.orientation_label), fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StreamOrientation.entries.forEach { orient ->
-                    val label = if (orient == StreamOrientation.LANDSCAPE) {
-                        tr(R.string.orient_landscape)
-                    } else {
-                        tr(R.string.orient_portrait)
+                    val label = when (orient) {
+                        StreamOrientation.AUTO -> tr(R.string.orient_auto)
+                        StreamOrientation.LANDSCAPE -> tr(R.string.orient_landscape)
+                        StreamOrientation.PORTRAIT -> tr(R.string.orient_portrait)
                     }
                     FilterChip(
                         selected = state.orientation == orient,

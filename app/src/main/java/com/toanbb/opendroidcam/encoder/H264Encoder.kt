@@ -16,7 +16,9 @@ import java.nio.ByteBuffer
 
 data class EncodedFrame(
     val data: ByteArray,
-    val isKeyFrame: Boolean
+    val isKeyFrame: Boolean,
+    val width: Int = 0,
+    val height: Int = 0
 )
 
 class H264Encoder(
@@ -308,7 +310,13 @@ class H264Encoder(
                             configData = bytes
                         } else {
                             val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
-                            _frames.tryEmit(EncodedFrame(bytes, isKey))
+                            val payload = if (isKey) {
+                                val cfg = configData
+                                if (cfg != null && cfg.isNotEmpty()) cfg + bytes else bytes
+                            } else {
+                                bytes
+                            }
+                            _frames.tryEmit(EncodedFrame(payload, isKey, configuredWidth, configuredHeight))
                         }
                     }
                     encoder.releaseOutputBuffer(outIdx, false)

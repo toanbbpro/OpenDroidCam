@@ -37,6 +37,7 @@ enum class WhiteBalance(
 }
 
 enum class StreamOrientation(val label: String) {
+    AUTO("auto"),
     LANDSCAPE("landscape"),
     PORTRAIT("portrait");
 

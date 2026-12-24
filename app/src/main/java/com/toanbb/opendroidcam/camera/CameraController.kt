@@ -250,16 +250,23 @@ class CameraController(private val context: Context) {
             }
             .build()
 
-        val targetSize = if (currentOrientation == StreamOrientation.PORTRAIT) {
+        val isPortrait = when (currentOrientation) {
+            StreamOrientation.PORTRAIT -> true
+            StreamOrientation.LANDSCAPE -> false
+            StreamOrientation.AUTO ->
+                context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        }
+
+        val targetSize = if (isPortrait) {
             Size(currentResolution.height, currentResolution.width)
         } else {
             Size(currentResolution.width, currentResolution.height)
         }
 
-        val targetRotation = if (currentOrientation == StreamOrientation.LANDSCAPE) {
-            Surface.ROTATION_90
-        } else {
+        val targetRotation = if (isPortrait) {
             Surface.ROTATION_0
+        } else {
+            Surface.ROTATION_90
         }
 
         val resolutionSelector = ResolutionSelector.Builder()

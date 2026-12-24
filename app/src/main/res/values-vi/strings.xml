@@ -55,6 +55,7 @@
     <string name="jpeg_quality_label">Chất lượng JPEG: %1$d%%</string>
     <string name="h264_bitrate_label">Bitrate H.264: %1$d Mbps</string>
     <string name="orientation_label">Hướng khung hình</string>
+    <string name="orient_auto">Tự động</string>
     <string name="orient_landscape">Ngang</string>
     <string name="orient_portrait">Dọc</string>
     <string name="keep_screen_on">Giữ màn hình luôn sáng</string>

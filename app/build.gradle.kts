@@ -20,8 +20,8 @@ android {
         applicationId = "com.toanbb.opendroidcam"
         minSdk = 24
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.1.7"
+        versionCode = 15
+        versionName = "1.1.8"
 
         manifestPlaceholders["admobAppId"] = admobAppId
         buildConfigField("String", "ADMOB_BANNER_UNIT_ID", "\"$admobBannerId\"")

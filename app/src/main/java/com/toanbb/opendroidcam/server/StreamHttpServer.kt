@@ -447,12 +447,19 @@ class StreamHttpServer(
 
             controlCallback.requestKeyFrame()
             var seenKeyFrame = false
+            var activeW = 0
+            var activeH = 0
 
             framesFlow.collect { frame ->
                 if (!scope.isActive) return@collect
                 if (!seenKeyFrame) {
                     if (!frame.isKeyFrame) return@collect
                     seenKeyFrame = true
+                    activeW = frame.width
+                    activeH = frame.height
+                } else if (frame.width > 0 && frame.height > 0 && (frame.width != activeW || frame.height != activeH)) {
+                    // Dimensions changed (e.g. Orientation or Resolution switched) -> end stream cleanly so client reconnects at new size
+                    throw java.io.EOFException("Stream dimensions changed to ${frame.width}x${frame.height}")
                 }
                 out.write(frame.data)
                 out.flush()

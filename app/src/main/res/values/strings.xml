@@ -55,6 +55,7 @@
     <string name="jpeg_quality_label">JPEG Quality: %1$d%%</string>
     <string name="h264_bitrate_label">H.264 Bitrate: %1$d Mbps</string>
     <string name="orientation_label">Stream Orientation</string>
+    <string name="orient_auto">Auto</string>
     <string name="orient_landscape">Landscape</string>
     <string name="orient_portrait">Portrait</string>
     <string name="keep_screen_on">Keep Screen Awake</string>

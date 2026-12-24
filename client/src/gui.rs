@@ -350,6 +350,7 @@ struct OpenDroidCamApp {
     connect_qr_url: Option<String>,
     qr_listening: Arc<AtomicBool>,
     show_qr_modal: bool,
+    pending_auto_connect: Arc<Mutex<Option<DiscoveredDevice>>>,
     show_update_modal: bool,
     pin_modal_device: Option<DiscoveredDevice>,
     pin_modal_input: String,
@@ -399,6 +400,7 @@ impl OpenDroidCamApp {
             connect_qr_url,
             qr_listening: Arc::new(AtomicBool::new(false)),
             show_qr_modal: false,
+            pending_auto_connect: Arc::new(Mutex::new(None)),
             show_update_modal: false,
             pin_modal_device: None,
             pin_modal_input: String::new(),
@@ -538,9 +540,18 @@ impl OpenDroidCamApp {
             ClientLang::Vi => "Đang quét USB và mạng Wi-Fi nội bộ...",
         });
 
+        let auto_connect_on_single =
+            self.host.trim().is_empty() && !self.shared.streaming.load(Ordering::SeqCst);
+        let pending_auto = Arc::clone(&self.pending_auto_connect);
+
         thread::spawn(move || {
             let found = discover_devices(port, token.as_deref());
             let count = found.len();
+            if auto_connect_on_single && count == 1 {
+                if let Ok(mut pa) = pending_auto.lock() {
+                    *pa = Some(found[0].clone());
+                }
+            }
             if let Ok(mut g) = shared.devices.lock() {
                 *g = found;
             }
@@ -550,6 +561,35 @@ impl OpenDroidCamApp {
             });
             shared.scanning.store(false, Ordering::SeqCst);
             ctx.request_repaint();
+        });
+    }
+
+    fn poll_qr_beacon_async(&self, ctx: &egui::Context) {
+        if self.qr_listening.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let shared = self.shared.clone();
+        let listening = Arc::clone(&self.qr_listening);
+        let pending_auto = Arc::clone(&self.pending_auto_connect);
+        let ctx_clone = ctx.clone();
+        thread::spawn(move || {
+            let found = listen_udp_beacons(1800);
+            if !found.is_empty() {
+                if !shared.streaming.load(Ordering::SeqCst) {
+                    if let Ok(mut pa) = pending_auto.lock() {
+                        *pa = Some(found[0].clone());
+                    }
+                }
+                if let Ok(mut guard) = shared.devices.lock() {
+                    for dev in found {
+                        if !guard.iter().any(|d| d.host == dev.host && d.port == dev.port) {
+                            guard.push(dev);
+                        }
+                    }
+                }
+                ctx_clone.request_repaint();
+            }
+            listening.store(false, Ordering::SeqCst);
         });
     }
 
@@ -807,26 +847,48 @@ fn run_stream_worker(
     };
 
     if use_h264 {
-        let st = fetch_status(&agent, &base_url, token)?;
-        let width = if st.actual_width > 0 { st.actual_width } else { 1280 };
-        let height = if st.actual_height > 0 { st.actual_height } else { 720 };
-        let mut h264 = H264StreamReader::spawn(&base_url, token, width, height)?;
-        let mut frame_buf = vec![0u8; (width * height * 3) as usize];
-        shared.set_message(format!("H.264 {width}x{height}"));
+        'h264_outer: while !shared.stop_signal.load(Ordering::SeqCst) {
+            let st = fetch_status(&agent, &base_url, token)?;
+            let width = if st.actual_width > 0 { st.actual_width } else { 1280 };
+            let height = if st.actual_height > 0 { st.actual_height } else { 720 };
+            let mut h264 = H264StreamReader::spawn(&base_url, token, width, height)?;
+            let mut frame_buf = vec![0u8; (width * height * 3) as usize];
+            shared.set_message(format!("H.264 {width}x{height}"));
 
-        while !shared.stop_signal.load(Ordering::SeqCst) {
-            if let Err(e) = h264.stdout.read_exact(&mut frame_buf) {
-                if shared.stop_signal.load(Ordering::SeqCst) {
-                    break;
+            let mut got_any_frame = false;
+            while !shared.stop_signal.load(Ordering::SeqCst) {
+                if let Ok(guard) = shared.status.lock() {
+                    if let Some(cur) = guard.as_ref() {
+                        if cur.actual_width > 0
+                            && cur.actual_height > 0
+                            && (cur.actual_width != width || cur.actual_height != height)
+                        {
+                            drop(h264);
+                            thread::sleep(Duration::from_millis(120));
+                            continue 'h264_outer;
+                        }
+                    }
                 }
-                let detail = h264.stderr_summary();
-                return if detail.is_empty() {
-                    Err(format!("H.264 stream ended: {e}"))
-                } else {
-                    Err(format!("H.264 stream ended ({e}): {detail}"))
-                };
+                if let Err(e) = h264.stdout.read_exact(&mut frame_buf) {
+                    if shared.stop_signal.load(Ordering::SeqCst) {
+                        break 'h264_outer;
+                    }
+                    // If stream closed cleanly after delivering frames (e.g. orientation/res change), reconnect seamlessly
+                    if got_any_frame && e.kind() == std::io::ErrorKind::UnexpectedEof {
+                        drop(h264);
+                        thread::sleep(Duration::from_millis(150));
+                        continue 'h264_outer;
+                    }
+                    let detail = h264.stderr_summary();
+                    return if detail.is_empty() {
+                        Err(format!("H.264 stream ended: {e}"))
+                    } else {
+                        Err(format!("H.264 stream ended ({e}): {detail}"))
+                    };
+                }
+                got_any_frame = true;
+                handle_frame(width, height, frame_buf.clone())?;
             }
-            handle_frame(width, height, frame_buf.clone())?;
         }
     } else {
         let video_url = format!("{base_url}/video");
@@ -861,6 +923,25 @@ impl eframe::App for OpenDroidCamApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let p = ThemePalette::for_mode(self.dark_mode);
+        let pending_dev = self
+            .pending_auto_connect
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(dev) = pending_dev {
+            self.host = dev.host.clone();
+            self.port_text = dev.port.to_string();
+            self.show_qr_modal = false;
+            self.poll_status_async(ctx);
+            if !self.shared.streaming.load(Ordering::SeqCst) {
+                if dev.auth_required && self.token.trim().is_empty() {
+                    self.pin_modal_input.clear();
+                    self.pin_modal_device = Some(dev);
+                } else {
+                    self.start_stream(ctx);
+                }
+            }
+        }
         let is_streaming = self.shared.streaming.load(Ordering::SeqCst);
         let is_scanning = self.shared.scanning.load(Ordering::SeqCst);
 
@@ -1304,6 +1385,7 @@ impl eframe::App for OpenDroidCamApp {
 
                     // Card 3: Output & Format
                     card_frame(p).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.label(
                             egui::RichText::new(self.t("OUTPUT & FORMAT", "ĐẦU RA & ĐỊNH DẠNG"))
                                 .size(11.0)
@@ -1782,24 +1864,8 @@ impl eframe::App for OpenDroidCamApp {
                                 );
                                 ui.add_space(18.0);
 
-                                if !is_streaming && !self.qr_listening.swap(true, Ordering::SeqCst) {
-                                    let shared = self.shared.clone();
-                                    let listening = Arc::clone(&self.qr_listening);
-                                    let ctx_clone = ctx.clone();
-                                    thread::spawn(move || {
-                                        let found = listen_udp_beacons(1800);
-                                        if !found.is_empty() {
-                                            if let Ok(mut guard) = shared.devices.lock() {
-                                                for dev in found {
-                                                    if !guard.iter().any(|d| d.host == dev.host && d.port == dev.port) {
-                                                        guard.push(dev);
-                                                    }
-                                                }
-                                            }
-                                            ctx_clone.request_repaint();
-                                        }
-                                        listening.store(false, Ordering::SeqCst);
-                                    });
+                                if !is_streaming {
+                                    self.poll_qr_beacon_async(ctx);
                                 }
 
                                 let box_w = if self.connect_qr_tex.is_some() { 500.0 } else { 250.0 };
@@ -1965,25 +2031,7 @@ impl eframe::App for OpenDroidCamApp {
         }
 
         if self.show_qr_modal {
-            if !self.qr_listening.swap(true, Ordering::SeqCst) {
-                let shared = self.shared.clone();
-                let listening = Arc::clone(&self.qr_listening);
-                let ctx_clone = ctx.clone();
-                thread::spawn(move || {
-                    let found = listen_udp_beacons(1800);
-                    if !found.is_empty() {
-                        if let Ok(mut guard) = shared.devices.lock() {
-                            for dev in found {
-                                if !guard.iter().any(|d| d.host == dev.host && d.port == dev.port) {
-                                    guard.push(dev);
-                                }
-                            }
-                        }
-                        ctx_clone.request_repaint();
-                    }
-                    listening.store(false, Ordering::SeqCst);
-                });
-            }
+            self.poll_qr_beacon_async(ctx);
 
             let mut open = self.show_qr_modal;
             let modal_w = if self.connect_qr_tex.is_some() { 480.0 } else { 240.0 };
