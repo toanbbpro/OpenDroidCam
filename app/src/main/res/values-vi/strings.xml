@@ -122,4 +122,13 @@
     <string name="lens_main">Camera chính</string>
     <string name="lens_front">Camera trước</string>
     <string name="lens_wide">Camera góc rộng</string>
+
+    <string name="update_title">Có bản cập nhật mới</string>
+    <string name="update_message_fmt">Đã có phiên bản mới %1$s (hiện tại: v%2$s).</string>
+    <string name="update_google_play">Google Play</string>
+    <string name="update_github_apk">Tải APK GitHub</string>
+    <string name="update_later">Để sau</string>
+    <string name="check_update">Kiểm tra cập nhật</string>
+    <string name="update_up_to_date">Bạn đang dùng bản mới nhất (v%1$s)</string>
+    <string name="update_check_failed">Không kiểm tra được cập nhật</string>
 </resources>

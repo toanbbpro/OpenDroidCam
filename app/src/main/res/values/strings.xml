@@ -122,4 +122,13 @@
     <string name="lens_main">Main Camera</string>
     <string name="lens_front">Front Camera</string>
     <string name="lens_wide">Wide-Angle Camera</string>
+
+    <string name="update_title">Update Available</string>
+    <string name="update_message_fmt">New version %1$s is available (current: v%2$s).</string>
+    <string name="update_google_play">Google Play</string>
+    <string name="update_github_apk">GitHub APK</string>
+    <string name="update_later">Later</string>
+    <string name="check_update">Check for Updates</string>
+    <string name="update_up_to_date">You are on the latest version (v%1$s)</string>
+    <string name="update_check_failed">Could not check for updates</string>
 </resources>

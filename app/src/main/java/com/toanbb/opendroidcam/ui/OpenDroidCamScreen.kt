@@ -3,6 +3,7 @@ package com.toanbb.opendroidcam.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.view.MotionEvent
 import android.widget.Toast
@@ -76,10 +77,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +101,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.toanbb.opendroidcam.BuildConfig
 import com.toanbb.opendroidcam.R
 import com.toanbb.opendroidcam.model.AppLanguage
 import com.toanbb.opendroidcam.model.BackgroundMode
@@ -107,7 +111,10 @@ import com.toanbb.opendroidcam.model.StreamState
 import com.toanbb.opendroidcam.model.VideoResolution
 import com.toanbb.opendroidcam.model.WhiteBalance
 import com.toanbb.opendroidcam.service.StreamingService
+import com.toanbb.opendroidcam.util.AppUpdateChecker
+import com.toanbb.opendroidcam.util.AppUpdateInfo
 import com.toanbb.opendroidcam.util.QrCodeGenerator
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -133,6 +140,16 @@ fun OpenDroidCamScreen(
         var showQrDialog by remember { mutableStateOf(false) }
         var isScanningPcQr by remember { mutableStateOf(false) }
         var showGuideOverride by remember { mutableStateOf(false) }
+        var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+        val coroutineScope = rememberCoroutineScope()
+
+        LaunchedEffect(Unit) {
+            AppUpdateChecker.checkLatestRelease().onSuccess { info ->
+                if (info != null) {
+                    updateInfo = info
+                }
+            }
+        }
 
         val pairedTemplate = tr(R.string.scan_pc_qr_connected, "__HOST__")
         DisposableEffect(service, isScanningPcQr) {
@@ -398,6 +415,50 @@ fun OpenDroidCamScreen(
             }
         }
 
+        if (!isInPipMode && updateInfo != null) {
+            val info = updateInfo!!
+            AlertDialog(
+                onDismissRequest = { updateInfo = null },
+                title = { Text(tr(R.string.update_title)) },
+                text = {
+                    Text(
+                        tr(R.string.update_message_fmt, info.latestVersion, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { updateInfo = null }) {
+                            Text(tr(R.string.update_later))
+                        }
+                        OutlinedButton(onClick = {
+                            val target = info.apkDownloadUrl ?: info.releaseUrl
+                            runCatching {
+                                baseContext.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                            updateInfo = null
+                        }) {
+                            Text(tr(R.string.update_github_apk))
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        runCatching {
+                            baseContext.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(info.playStoreUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                        updateInfo = null
+                    }) {
+                        Text(tr(R.string.update_google_play))
+                    }
+                }
+            )
+        }
+
         if (!isInPipMode && (!state.onboardingSeen || showGuideOverride)) {
             QuickStartGuideDialog(
                 selectedLanguage = state.language,
@@ -478,6 +539,24 @@ fun OpenDroidCamScreen(
                 onShowGuide = {
                     showSettings = false
                     showGuideOverride = true
+                },
+                onCheckUpdate = {
+                    val upToDateMsg = localizedCtx.getString(R.string.update_up_to_date, BuildConfig.VERSION_NAME)
+                    val failedMsg = localizedCtx.getString(R.string.update_check_failed)
+                    coroutineScope.launch {
+                        AppUpdateChecker.checkLatestRelease()
+                            .onSuccess { info ->
+                                if (info != null) {
+                                    showSettings = false
+                                    updateInfo = info
+                                } else {
+                                    Toast.makeText(baseContext, upToDateMsg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .onFailure {
+                                Toast.makeText(baseContext, failedMsg, Toast.LENGTH_SHORT).show()
+                            }
+                    }
                 },
                 onResetDefaults = { service?.resetToDefaults() }
             )
@@ -1298,6 +1377,7 @@ private fun SettingsBottomSheet(
     onSavePreset: (Int) -> Unit,
     onLoadPreset: (Int) -> Unit,
     onShowGuide: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onResetDefaults: () -> Unit
 ) {
     var portInput by remember(state.port) { mutableStateOf(state.port.toString()) }
@@ -1516,12 +1596,16 @@ private fun SettingsBottomSheet(
                 OutlinedButton(onClick = onShowGuide) {
                     Text(tr(R.string.show_quick_guide))
                 }
-                TextButton(
-                    onClick = onResetDefaults,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text(tr(R.string.reset_defaults))
+                OutlinedButton(onClick = onCheckUpdate) {
+                    Text(tr(R.string.check_update))
                 }
+            }
+
+            TextButton(
+                onClick = onResetDefaults,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+            ) {
+                Text(tr(R.string.reset_defaults))
             }
 
             Spacer(modifier = Modifier.height(16.dp))

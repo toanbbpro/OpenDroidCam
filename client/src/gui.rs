@@ -946,7 +946,7 @@ impl eframe::App for OpenDroidCamApp {
                             apply_theme(ctx, self.dark_mode);
                         }
 
-                        if ui.button(self.t("App QR", "QR App")).clicked() {
+                        if ui.button(self.t("Connect QR", "QR Kết nối")).clicked() {
                             self.show_qr_modal = !self.show_qr_modal;
                         }
 
@@ -1782,37 +1782,90 @@ impl eframe::App for OpenDroidCamApp {
                                 );
                                 ui.add_space(18.0);
 
-                                card_frame(p).show(ui, |ui| {
-                                    ui.vertical_centered(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(self.t(
-                                                "Don't have the Android app yet?",
-                                                "Chưa cài app trên điện thoại?",
-                                            ))
-                                            .strong()
-                                            .color(p.text),
-                                        );
-                                        ui.add_space(4.0);
-                                        ui.label(
-                                            egui::RichText::new(self.t(
-                                                "Scan this QR code to install Open Droid Cam",
-                                                "Quét mã QR để tải Open Droid Cam trên Google Play",
-                                            ))
-                                            .small()
-                                            .color(p.muted),
-                                        );
-                                        ui.add_space(10.0);
-                                        if let Some(qr_tex) = &self.mobile_qr_tex {
-                                            ui.image((qr_tex.id(), egui::vec2(144.0, 144.0)));
+                                if !is_streaming && !self.qr_listening.swap(true, Ordering::SeqCst) {
+                                    let shared = self.shared.clone();
+                                    let listening = Arc::clone(&self.qr_listening);
+                                    let ctx_clone = ctx.clone();
+                                    thread::spawn(move || {
+                                        let found = listen_udp_beacons(1800);
+                                        if !found.is_empty() {
+                                            if let Ok(mut guard) = shared.devices.lock() {
+                                                for dev in found {
+                                                    if !guard.iter().any(|d| d.host == dev.host && d.port == dev.port) {
+                                                        guard.push(dev);
+                                                    }
+                                                }
+                                            }
+                                            ctx_clone.request_repaint();
                                         }
-                                        ui.add_space(10.0);
-                                        ui.horizontal(|ui| {
-                                            if ui.button("Google Play").clicked() {
-                                                let _ = open_url(PLAY_STORE_URL);
+                                        listening.store(false, Ordering::SeqCst);
+                                    });
+                                }
+
+                                ui.horizontal(|ui| {
+                                    if let Some(conn_tex) = &self.connect_qr_tex {
+                                        card_frame(p).show(ui, |ui| {
+                                            ui.vertical_centered(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(self.t(
+                                                        "Quick Connect QR",
+                                                        "QR Kết nối nhanh",
+                                                    ))
+                                                    .strong()
+                                                    .color(p.text),
+                                                );
+                                                ui.add_space(4.0);
+                                                ui.label(
+                                                    egui::RichText::new(self.t(
+                                                        "Scan in Android App (QR button)",
+                                                        "Quét bằng nút QR trong app Android",
+                                                    ))
+                                                    .small()
+                                                    .color(p.muted),
+                                                );
+                                                ui.add_space(10.0);
+                                                ui.image((conn_tex.id(), egui::vec2(144.0, 144.0)));
+                                                if let Some(u) = &self.connect_qr_url {
+                                                    ui.add_space(6.0);
+                                                    ui.label(egui::RichText::new(u).small().color(p.muted));
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(12.0);
+                                    }
+
+                                    card_frame(p).show(ui, |ui| {
+                                        ui.vertical_centered(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(self.t(
+                                                    "Don't have the Android app yet?",
+                                                    "Chưa cài app trên điện thoại?",
+                                                ))
+                                                .strong()
+                                                .color(p.text),
+                                            );
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                egui::RichText::new(self.t(
+                                                    "Scan this QR code to install Open Droid Cam",
+                                                    "Quét mã QR để tải Open Droid Cam trên Google Play",
+                                                ))
+                                                .small()
+                                                .color(p.muted),
+                                            );
+                                            ui.add_space(10.0);
+                                            if let Some(qr_tex) = &self.mobile_qr_tex {
+                                                ui.image((qr_tex.id(), egui::vec2(144.0, 144.0)));
                                             }
-                                            if ui.button("GitHub APK").clicked() {
-                                                let _ = open_url(RELEASES_PAGE_URL);
-                                            }
+                                            ui.add_space(10.0);
+                                            ui.horizontal(|ui| {
+                                                if ui.button("Google Play").clicked() {
+                                                    let _ = open_url(PLAY_STORE_URL);
+                                                }
+                                                if ui.button("GitHub APK").clicked() {
+                                                    let _ = open_url(RELEASES_PAGE_URL);
+                                                }
+                                            });
                                         });
                                     });
                                 });
