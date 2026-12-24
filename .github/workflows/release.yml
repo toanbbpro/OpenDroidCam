@@ -2,8 +2,6 @@ name: Build and Release OpenDroidCam
 
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
   workflow_dispatch:
