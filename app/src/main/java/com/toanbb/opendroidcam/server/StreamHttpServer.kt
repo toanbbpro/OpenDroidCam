@@ -419,7 +419,7 @@ class StreamHttpServer(
         try {
             var config: ByteArray? = null
             var waitedMs = 0
-            while (waitedMs < 3000 && scope.isActive) {
+            while (waitedMs < 5000 && scope.isActive) {
                 config = controlCallback.h264Config()
                 if (config != null) break
                 delay(50)

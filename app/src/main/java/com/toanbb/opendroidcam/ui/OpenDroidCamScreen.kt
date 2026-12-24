@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
@@ -100,6 +101,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.toanbb.opendroidcam.R
 import com.toanbb.opendroidcam.model.AppLanguage
 import com.toanbb.opendroidcam.model.BackgroundMode
+import com.toanbb.opendroidcam.model.LensRole
 import com.toanbb.opendroidcam.model.StreamOrientation
 import com.toanbb.opendroidcam.model.StreamState
 import com.toanbb.opendroidcam.model.VideoResolution
@@ -129,7 +131,33 @@ fun OpenDroidCamScreen(
         var showSettings by remember { mutableStateOf(false) }
         var showLensPicker by remember { mutableStateOf(false) }
         var showQrDialog by remember { mutableStateOf(false) }
+        var isScanningPcQr by remember { mutableStateOf(false) }
         var showGuideOverride by remember { mutableStateOf(false) }
+
+        val pairedTemplate = tr(R.string.scan_pc_qr_connected, "__HOST__")
+        DisposableEffect(service, isScanningPcQr) {
+            if (service != null && isScanningPcQr) {
+                service.setQrScanListener { raw ->
+                    val pairedHost = service.connectFromPcQr(raw)
+                    if (pairedHost != null) {
+                        isScanningPcQr = false
+                        service.setQrScanListener(null)
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(
+                                baseContext,
+                                pairedTemplate.replace("__HOST__", pairedHost),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            } else {
+                service?.setQrScanListener(null)
+            }
+            onDispose {
+                service?.setQrScanListener(null)
+            }
+        }
 
         if (!hasPermissions) {
             PermissionGate(onRequestPermissions = onRequestPermissions)
@@ -165,6 +193,10 @@ fun OpenDroidCamScreen(
                     onShowQr = {
                         showTuning = false
                         showQrDialog = true
+                    },
+                    onScanPcQr = {
+                        showTuning = false
+                        isScanningPcQr = !isScanningPcQr
                     },
                     onOpenSettings = {
                         showTuning = false
@@ -332,6 +364,38 @@ fun OpenDroidCamScreen(
                     }
                 }
             } // end if (!isInPipMode)
+
+            if (!isInPipMode && isScanningPcQr) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF0F172A).copy(alpha = 0.94f),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 68.dp, start = 20.dp, end = 20.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = tr(R.string.scan_pc_qr_hint),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { isScanningPcQr = false }) {
+                            Text(tr(R.string.btn_cancel))
+                        }
+                    }
+                }
+            }
         }
 
         if (!isInPipMode && (!state.onboardingSeen || showGuideOverride)) {
@@ -374,7 +438,12 @@ fun OpenDroidCamScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(lens.label, fontWeight = FontWeight.Medium)
+                                val lensTitle = when (lens.role) {
+                                    LensRole.MAIN -> tr(R.string.lens_main)
+                                    LensRole.FRONT -> tr(R.string.lens_front)
+                                    LensRole.WIDE -> tr(R.string.lens_wide)
+                                }
+                                Text(lensTitle, fontWeight = FontWeight.Medium)
                                 Text(
                                     text = "ID ${lens.cameraId}",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -450,6 +519,7 @@ private fun CameraPreviewSurface(
 private fun TopStatusBar(
     state: StreamState,
     onShowQr: () -> Unit,
+    onScanPcQr: () -> Unit,
     onOpenSettings: () -> Unit,
     onEnterPip: () -> Unit,
     modifier: Modifier = Modifier
@@ -546,6 +616,22 @@ private fun TopStatusBar(
                             fontSize = 11.sp,
                             maxLines = 1,
                             softWrap = false
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF0E1118).copy(alpha = 0.80f),
+                    border = BorderStroke(1.dp, Color(0xFF263044)),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    IconButton(onClick = onScanPcQr) {
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = tr(R.string.cd_scan_pc_qr),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

@@ -334,6 +334,7 @@ pub(crate) fn send_control(
 pub(crate) struct H264StreamReader {
     child: std::process::Child,
     pub stdout: std::process::ChildStdout,
+    stderr_buf: std::sync::Arc<std::sync::Mutex<String>>,
 }
 
 impl H264StreamReader {
@@ -348,18 +349,30 @@ impl H264StreamReader {
         }
         let url = format!("{base_url}/h264");
         let mut cmd = hidden_command(resolve_bundled_tool("ffmpeg"));
-        cmd.args(["-fflags", "nobuffer", "-flags", "low_delay"]);
+        cmd.args([
+            "-probesize",
+            "32768",
+            "-analyzeduration",
+            "500000",
+            "-fflags",
+            "+nobuffer+discardcorrupt",
+            "-flags",
+            "low_delay",
+        ]);
         if let Some(t) = token {
             if !t.is_empty() {
                 cmd.args(["-headers", &format!("X-Auth-Token: {t}\r\n")]);
             }
         }
+        let scale_arg = format!("scale={width}:{height}");
         let mut child = cmd
             .args([
                 "-f",
                 "h264",
                 "-i",
                 &url,
+                "-vf",
+                &scale_arg,
                 "-f",
                 "rawvideo",
                 "-pix_fmt",
@@ -367,14 +380,37 @@ impl H264StreamReader {
                 "-",
             ])
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("Failed to spawn ffmpeg (is ffmpeg in PATH?): {e}"))?;
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| "Missing ffmpeg stdout".to_string())?;
-        Ok(Self { child, stdout })
+        let stderr_buf = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        if let Some(mut err_pipe) = child.stderr.take() {
+            let buf_clone = std::sync::Arc::clone(&stderr_buf);
+            std::thread::spawn(move || {
+                let mut text = String::new();
+                let _ = err_pipe.read_to_string(&mut text);
+                if let Ok(mut g) = buf_clone.lock() {
+                    let tail: Vec<&str> = text.lines().rev().take(4).collect();
+                    *g = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
+                }
+            });
+        }
+        Ok(Self {
+            child,
+            stdout,
+            stderr_buf,
+        })
+    }
+
+    pub fn stderr_summary(&self) -> String {
+        self.stderr_buf
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 }
 

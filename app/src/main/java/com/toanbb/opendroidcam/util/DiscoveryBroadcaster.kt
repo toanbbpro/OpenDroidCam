@@ -61,6 +61,19 @@ class DiscoveryBroadcaster(
         job = null
     }
 
+    fun sendDirectBeacon(targetHost: String, targetPort: Int = BEACON_PORT) {
+        try {
+            val state = stateProvider()
+            val payload = buildBeaconPayload(state).toByteArray(Charsets.UTF_8)
+            val addr = InetAddress.getByName(targetHost)
+            DatagramSocket().use { sock ->
+                val packet = DatagramPacket(payload, payload.size, addr, targetPort)
+                sock.send(packet)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun collectBroadcastAddresses(): List<InetAddress> {
         val addrs = linkedSetOf<InetAddress>()
         try {

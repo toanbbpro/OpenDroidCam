@@ -34,9 +34,11 @@ import androidx.lifecycle.LifecycleOwner
 import com.toanbb.opendroidcam.encoder.H264Encoder
 import com.toanbb.opendroidcam.model.BackgroundMode
 import com.toanbb.opendroidcam.model.CameraLensInfo
+import com.toanbb.opendroidcam.model.LensRole
 import com.toanbb.opendroidcam.model.StreamOrientation
 import com.toanbb.opendroidcam.model.StreamState
 import com.toanbb.opendroidcam.model.VideoResolution
+import com.toanbb.opendroidcam.util.QrCodeScanner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -109,6 +111,11 @@ class CameraController(private val context: Context) {
     @Volatile
     var privacyPaused: Boolean = false
 
+    @Volatile
+    var onQrScanned: ((String) -> Unit)? = null
+
+    private val lastQrScanMs = AtomicLong(0L)
+
     private val backgroundProcessor = BackgroundProcessor(context)
 
     private val lastFrameTimestampNs = AtomicLong(0L)
@@ -146,9 +153,9 @@ class CameraController(private val context: Context) {
 
     fun discoverLenses(): List<CameraLensInfo> {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val lenses = mutableListOf<CameraLensInfo>()
-        var backCount = 0
-        var frontCount = 0
+        var mainCam: CameraLensInfo? = null
+        var frontCam: CameraLensInfo? = null
+        var wideCam: CameraLensInfo? = null
 
         try {
             for (id in manager.cameraIdList) {
@@ -158,26 +165,46 @@ class CameraController(private val context: Context) {
                 val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                 val focal = focalLengths?.firstOrNull()
 
-                val label = if (isFront) {
-                    frontCount++
-                    if (frontCount == 1) "Front" else "Front $frontCount"
+                if (isFront) {
+                    if (frontCam == null) {
+                        frontCam = CameraLensInfo(
+                            cameraId = id,
+                            isFront = true,
+                            label = "Front Camera",
+                            focalLength = focal,
+                            role = LensRole.FRONT
+                        )
+                    }
                 } else {
-                    backCount++
-                    when {
-                        backCount == 1 -> "Back Main"
-                        focal != null && focal < 2.5f -> "Back Wide"
-                        focal != null && focal > 6.0f -> "Back Tele"
-                        else -> "Back $backCount"
+                    // Exclude telephoto lenses (> 6.0mm)
+                    if (focal != null && focal > 6.0f) continue
+
+                    if (mainCam == null) {
+                        mainCam = CameraLensInfo(
+                            cameraId = id,
+                            isFront = false,
+                            label = "Main Camera",
+                            focalLength = focal,
+                            role = LensRole.MAIN
+                        )
+                    } else if (wideCam == null && focal != null && focal < 2.8f) {
+                        wideCam = CameraLensInfo(
+                            cameraId = id,
+                            isFront = false,
+                            label = "Wide-Angle Camera",
+                            focalLength = focal,
+                            role = LensRole.WIDE
+                        )
                     }
                 }
-                lenses.add(CameraLensInfo(cameraId = id, isFront = isFront, label = label, focalLength = focal))
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to discover lenses", e)
         }
 
+        val lenses = listOfNotNull(mainCam, frontCam, wideCam).toMutableList()
         if (lenses.isEmpty()) {
-            lenses.add(CameraLensInfo("0", isFront = false, label = "Back"))
+            lenses.add(CameraLensInfo("0", isFront = false, label = "Main Camera", role = LensRole.MAIN))
         }
         return lenses
     }
@@ -383,8 +410,18 @@ class CameraController(private val context: Context) {
                 _actualDimensions.value = w to h
             }
 
-            val bgMode = backgroundMode
+            val qrCallback = onQrScanned
             val nowMs = System.currentTimeMillis()
+            if (qrCallback != null && nowMs - lastQrScanMs.get() >= 250L) {
+                lastQrScanMs.set(nowMs)
+                val nv21ForQr = yuv420888ToNv21(imageProxy)
+                val decoded = QrCodeScanner.decodeNv21(nv21ForQr, w, h)
+                if (!decoded.isNullOrBlank()) {
+                    qrCallback(decoded)
+                }
+            }
+
+            val bgMode = backgroundMode
             val needJpeg = mjpegClients > 0 || (nowMs - lastJpegTimestampMs.get() >= 1000L)
 
             if (privacyPaused) {

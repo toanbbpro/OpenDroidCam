@@ -66,7 +66,20 @@ pub(crate) fn parse_udp_beacon(json_str: &str, sender_ip: Option<String>) -> Opt
     })
 }
 
-fn listen_udp_beacons(listen_ms: u64) -> Vec<DiscoveredDevice> {
+pub(crate) fn get_primary_lan_ip() -> Option<String> {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(SocketAddr::V4(local)) = sock.local_addr() {
+                if !local.ip().is_loopback() && !local.ip().is_link_local() {
+                    return Some(local.ip().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn listen_udp_beacons(listen_ms: u64) -> Vec<DiscoveredDevice> {
     let mut found = Vec::new();
     let Ok(socket) = UdpSocket::bind(("0.0.0.0", BEACON_PORT)) else {
         return found;

@@ -82,11 +82,18 @@ enum class AppLanguage(
     }
 }
 
+enum class LensRole {
+    MAIN,
+    FRONT,
+    WIDE
+}
+
 data class CameraLensInfo(
     val cameraId: String,
     val isFront: Boolean,
     val label: String,
-    val focalLength: Float? = null
+    val focalLength: Float? = null,
+    val role: LensRole = LensRole.MAIN
 )
 
 data class StreamState(

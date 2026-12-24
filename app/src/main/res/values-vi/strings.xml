@@ -113,4 +113,13 @@
     <string name="onboarding_back">Quay lại</string>
     <string name="onboarding_choose_lang">Chọn ngôn ngữ hiển thị</string>
     <string name="show_quick_guide">Xem hướng dẫn nhanh</string>
+
+    <string name="cd_scan_pc_qr">Quét QR trên PC Client</string>
+    <string name="scan_pc_qr_hint">Hướng camera vào mã QR kết nối trên Open Droid Cam Desktop Client</string>
+    <string name="scan_pc_qr_connected">Đã ghép nối với PC: %1$s</string>
+    <string name="btn_cancel">Hủy</string>
+
+    <string name="lens_main">Camera chính</string>
+    <string name="lens_front">Camera trước</string>
+    <string name="lens_wide">Camera góc rộng</string>
 </resources>

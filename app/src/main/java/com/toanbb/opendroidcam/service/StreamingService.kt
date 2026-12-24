@@ -45,6 +45,7 @@ import com.toanbb.opendroidcam.util.AuthUtils
 import com.toanbb.opendroidcam.util.DiscoveryBroadcaster
 import com.toanbb.opendroidcam.util.HttpQuery
 import com.toanbb.opendroidcam.util.NetworkUtils
+import com.toanbb.opendroidcam.util.QrCodeScanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -645,6 +646,24 @@ class StreamingService : LifecycleService(), ServerControlCallback {
 
     fun markOnboardingSeen(seen: Boolean = true) {
         _state.update { it.copy(onboardingSeen = seen) }
+    }
+
+    fun setQrScanListener(listener: ((String) -> Unit)?) {
+        cameraController.onQrScanned = listener
+    }
+
+    fun connectFromPcQr(rawQr: String): String? {
+        val target = QrCodeScanner.parseConnectUri(rawQr) ?: return null
+        if (!_state.value.isStreaming) {
+            startStreaming()
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            repeat(3) {
+                discoveryBroadcaster.sendDirectBeacon(target.host, target.port)
+                delay(150)
+            }
+        }
+        return target.host
     }
 
     private fun updateEffectiveFps() {

@@ -94,7 +94,21 @@ class H264Encoder(
                     }
                 }
 
-                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                try {
+                    encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Primary H.264 profile configure failed, retrying baseline defaults", e)
+                    val basicFormat = MediaFormat.createVideoFormat(MIME, evenW, evenH).apply {
+                        setInteger(
+                            MediaFormat.KEY_COLOR_FORMAT,
+                            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
+                        )
+                        setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                        setInteger(MediaFormat.KEY_FRAME_RATE, configuredFps)
+                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    }
+                    encoder.configure(basicFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                }
                 encoder.start()
                 codec = encoder
                 failedForDims = null

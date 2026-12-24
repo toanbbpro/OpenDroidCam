@@ -113,4 +113,13 @@
     <string name="onboarding_back">Back</string>
     <string name="onboarding_choose_lang">Choose your language</string>
     <string name="show_quick_guide">Show Quick Start Guide</string>
+
+    <string name="cd_scan_pc_qr">Scan PC Client QR</string>
+    <string name="scan_pc_qr_hint">Point camera at the Connect QR code on Open Droid Cam Desktop Client</string>
+    <string name="scan_pc_qr_connected">Paired with PC: %1$s</string>
+    <string name="btn_cancel">Cancel</string>
+
+    <string name="lens_main">Main Camera</string>
+    <string name="lens_front">Front Camera</string>
+    <string name="lens_wide">Wide-Angle Camera</string>
 </resources>
