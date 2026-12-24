@@ -185,6 +185,7 @@ jobs:
           cp dist/ffmpeg-mac/bin/ffplay "${APP_DIR}/Contents/MacOS/ffplay"
           chmod +x "${APP_DIR}/Contents/MacOS/ffmpeg" "${APP_DIR}/Contents/MacOS/ffplay"
           codesign --force --sign - "${APP_DIR}/Contents/MacOS/ffmpeg" "${APP_DIR}/Contents/MacOS/ffplay" || true
+          rm -rf dist/ffmpeg-mac client/target/debug
 
           ICONSET="dist/AppIcon.iconset"
           mkdir -p "${ICONSET}"
@@ -193,6 +194,7 @@ jobs:
             sips -z $((sz*2)) $((sz*2)) docs/logo.png --out "${ICONSET}/icon_${sz}x${sz}@2x.png" >/dev/null
           done
           iconutil -c icns "${ICONSET}" -o "${APP_DIR}/Contents/Resources/AppIcon.icns"
+          rm -rf "${ICONSET}"
 
           cat > "${APP_DIR}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -218,7 +220,10 @@ jobs:
           cp -R "${APP_DIR}" dist/dmg_stage/
           cp LICENSE dist/dmg_stage/
           ln -s /Applications dist/dmg_stage/Applications
-          hdiutil create -volname "Open Droid Cam" -srcfolder dist/dmg_stage -ov -format UDZO "dist/OpenDroidCam-Client-v${VERSION}-macos-${ARCH}.dmg"
+          STAGE_MB=$(du -sm dist/dmg_stage | awk '{print $1}')
+          DMG_MB=$((STAGE_MB + 150))
+          hdiutil create -volname "Open Droid Cam" -srcfolder dist/dmg_stage -fs HFS+ -size "${DMG_MB}m" -ov -format UDZO "dist/OpenDroidCam-Client-v${VERSION}-macos-${ARCH}.dmg"
+          rm -rf dist/dmg_stage
 
           pkgbuild --component "${APP_DIR}" --install-location /Applications --identifier com.toanbb.opendroidcam.client --version "${VERSION}" "dist/OpenDroidCam-Client-v${VERSION}-macos-${ARCH}.pkg"
 
