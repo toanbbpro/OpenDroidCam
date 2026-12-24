@@ -371,6 +371,8 @@ impl H264StreamReader {
                 "h264",
                 "-i",
                 &url,
+                "-fps_mode",
+                "passthrough",
                 "-vf",
                 &scale_arg,
                 "-f",
