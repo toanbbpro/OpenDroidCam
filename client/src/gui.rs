@@ -500,7 +500,11 @@ impl OpenDroidCamApp {
         }
         thread::spawn(move || {
             match download_and_launch_update(&info) {
-                Ok(_) => {
+                Ok(should_exit) => {
+                    if should_exit {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        return;
+                    }
                     if let Ok(mut s) = status_arc.lock() {
                         *s = Some(match lang {
                             ClientLang::En => "Installer launched!".to_string(),
@@ -1308,12 +1312,13 @@ impl eframe::App for OpenDroidCamApp {
                         );
                         ui.add_space(6.0);
 
-                        // Protocol Segmented Switch: MJPEG | H.264
-                        ui.columns(2, |cols| {
-                            if pill_button(&mut cols[0], "MJPEG", !self.use_h264, p, false).clicked() {
+                        // Compact Protocol Segmented Switch: MJPEG | H.264
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(self.t("Codec:", "Định dạng:")).size(12.0).color(p.muted));
+                            if ui.selectable_label(!self.use_h264, "MJPEG").clicked() {
                                 self.use_h264 = false;
                             }
-                            if pill_button(&mut cols[1], "H.264 (ffmpeg)", self.use_h264, p, false).clicked() {
+                            if ui.selectable_label(self.use_h264, "H.264").clicked() {
                                 self.use_h264 = true;
                             }
                         });
@@ -1344,20 +1349,7 @@ impl eframe::App for OpenDroidCamApp {
                         });
 
                         ui.add_space(6.0);
-                        // PC FPS with Sync Mobile checkbox
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("PC FPS:").size(12.0).color(p.muted));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let sync_lbl = self.t("Sync Mobile", "Đồng bộ Mobile").to_string();
-                                if ui.checkbox(&mut self.sync_vcam_fps, sync_lbl).changed() && self.sync_vcam_fps {
-                                    if let Some(st) = status_snapshot.as_ref() {
-                                        if st.target_fps > 0 {
-                                            self.target_vcam_fps = (st.target_fps as f64).clamp(15.0, 60.0);
-                                        }
-                                    }
-                                }
-                            });
-                        });
+                        ui.label(egui::RichText::new("PC FPS:").size(12.0).color(p.muted));
                         let fps_resp = ui.add(
                             egui::Slider::new(&mut self.target_vcam_fps, 15.0..=60.0)
                                 .step_by(1.0)
@@ -1365,6 +1357,14 @@ impl eframe::App for OpenDroidCamApp {
                         );
                         if fps_resp.dragged() || fps_resp.changed() {
                             self.sync_vcam_fps = false;
+                        }
+                        let sync_lbl = self.t("Sync Mobile FPS", "Đồng bộ FPS Mobile").to_string();
+                        if ui.checkbox(&mut self.sync_vcam_fps, sync_lbl).changed() && self.sync_vcam_fps {
+                            if let Some(st) = status_snapshot.as_ref() {
+                                if st.target_fps > 0 {
+                                    self.target_vcam_fps = (st.target_fps as f64).clamp(15.0, 60.0);
+                                }
+                            }
                         }
 
                         ui.add_space(6.0);
@@ -1802,72 +1802,91 @@ impl eframe::App for OpenDroidCamApp {
                                     });
                                 }
 
-                                ui.horizontal(|ui| {
+                                let box_w = if self.connect_qr_tex.is_some() { 500.0 } else { 250.0 };
+                                ui.allocate_ui(egui::vec2(box_w, 250.0), |ui| {
                                     if let Some(conn_tex) = &self.connect_qr_tex {
+                                        ui.columns(2, |cols| {
+                                            card_frame(p).show(&mut cols[0], |ui| {
+                                                ui.vertical_centered(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(self.t("Quick Connect QR", "QR Kết nối nhanh"))
+                                                            .strong()
+                                                            .color(p.text),
+                                                    );
+                                                    ui.add_space(4.0);
+                                                    ui.label(
+                                                        egui::RichText::new(self.t(
+                                                            "Scan in Android App (QR button)",
+                                                            "Quét bằng nút QR trong app",
+                                                        ))
+                                                        .small()
+                                                        .color(p.muted),
+                                                    );
+                                                    ui.add_space(8.0);
+                                                    ui.image((conn_tex.id(), egui::vec2(140.0, 140.0)));
+                                                    if let Some(u) = &self.connect_qr_url {
+                                                        ui.add_space(6.0);
+                                                        ui.label(egui::RichText::new(u).small().color(p.muted));
+                                                    }
+                                                });
+                                            });
+
+                                            card_frame(p).show(&mut cols[1], |ui| {
+                                                ui.vertical_centered(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(self.t("Install Mobile App", "Tải App Android"))
+                                                            .strong()
+                                                            .color(p.text),
+                                                    );
+                                                    ui.add_space(4.0);
+                                                    ui.label(
+                                                        egui::RichText::new(self.t(
+                                                            "Scan to install from Google Play",
+                                                            "Quét để tải trên Google Play",
+                                                        ))
+                                                        .small()
+                                                        .color(p.muted),
+                                                    );
+                                                    ui.add_space(8.0);
+                                                    if let Some(qr_tex) = &self.mobile_qr_tex {
+                                                        ui.image((qr_tex.id(), egui::vec2(140.0, 140.0)));
+                                                    }
+                                                    ui.add_space(8.0);
+                                                    ui.horizontal(|ui| {
+                                                        if ui.button("Google Play").clicked() {
+                                                            let _ = open_url(PLAY_STORE_URL);
+                                                        }
+                                                        if ui.button("GitHub APK").clicked() {
+                                                            let _ = open_url(RELEASES_PAGE_URL);
+                                                        }
+                                                    });
+                                                });
+                                            });
+                                        });
+                                    } else {
                                         card_frame(p).show(ui, |ui| {
                                             ui.vertical_centered(|ui| {
                                                 ui.label(
-                                                    egui::RichText::new(self.t(
-                                                        "Quick Connect QR",
-                                                        "QR Kết nối nhanh",
-                                                    ))
-                                                    .strong()
-                                                    .color(p.text),
+                                                    egui::RichText::new(self.t("Install Mobile App", "Tải App Android"))
+                                                        .strong()
+                                                        .color(p.text),
                                                 );
                                                 ui.add_space(4.0);
-                                                ui.label(
-                                                    egui::RichText::new(self.t(
-                                                        "Scan in Android App (QR button)",
-                                                        "Quét bằng nút QR trong app Android",
-                                                    ))
-                                                    .small()
-                                                    .color(p.muted),
-                                                );
-                                                ui.add_space(10.0);
-                                                ui.image((conn_tex.id(), egui::vec2(144.0, 144.0)));
-                                                if let Some(u) = &self.connect_qr_url {
-                                                    ui.add_space(6.0);
-                                                    ui.label(egui::RichText::new(u).small().color(p.muted));
+                                                if let Some(qr_tex) = &self.mobile_qr_tex {
+                                                    ui.image((qr_tex.id(), egui::vec2(140.0, 140.0)));
                                                 }
+                                                ui.add_space(8.0);
+                                                ui.horizontal(|ui| {
+                                                    if ui.button("Google Play").clicked() {
+                                                        let _ = open_url(PLAY_STORE_URL);
+                                                    }
+                                                    if ui.button("GitHub APK").clicked() {
+                                                        let _ = open_url(RELEASES_PAGE_URL);
+                                                    }
+                                                });
                                             });
                                         });
-                                        ui.add_space(12.0);
                                     }
-
-                                    card_frame(p).show(ui, |ui| {
-                                        ui.vertical_centered(|ui| {
-                                            ui.label(
-                                                egui::RichText::new(self.t(
-                                                    "Don't have the Android app yet?",
-                                                    "Chưa cài app trên điện thoại?",
-                                                ))
-                                                .strong()
-                                                .color(p.text),
-                                            );
-                                            ui.add_space(4.0);
-                                            ui.label(
-                                                egui::RichText::new(self.t(
-                                                    "Scan this QR code to install Open Droid Cam",
-                                                    "Quét mã QR để tải Open Droid Cam trên Google Play",
-                                                ))
-                                                .small()
-                                                .color(p.muted),
-                                            );
-                                            ui.add_space(10.0);
-                                            if let Some(qr_tex) = &self.mobile_qr_tex {
-                                                ui.image((qr_tex.id(), egui::vec2(144.0, 144.0)));
-                                            }
-                                            ui.add_space(10.0);
-                                            ui.horizontal(|ui| {
-                                                if ui.button("Google Play").clicked() {
-                                                    let _ = open_url(PLAY_STORE_URL);
-                                                }
-                                                if ui.button("GitHub APK").clicked() {
-                                                    let _ = open_url(RELEASES_PAGE_URL);
-                                                }
-                                            });
-                                        });
-                                    });
                                 });
                             });
                         });
@@ -1967,47 +1986,65 @@ impl eframe::App for OpenDroidCamApp {
             }
 
             let mut open = self.show_qr_modal;
+            let modal_w = if self.connect_qr_tex.is_some() { 480.0 } else { 240.0 };
             egui::Window::new(self.t("Quick Connect & Mobile App QR", "QR Kết nối nhanh & Tải App"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
+                .fixed_size([modal_w, 265.0])
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if let Some(conn_tex) = &self.connect_qr_tex {
-                            ui.vertical_centered(|ui| {
+                    if let Some(conn_tex) = &self.connect_qr_tex {
+                        ui.columns(2, |cols| {
+                            cols[0].vertical_centered(|ui| {
                                 ui.strong(self.t("Quick Connect", "Kết nối nhanh"));
                                 ui.label(
                                     egui::RichText::new(self.t(
-                                        "Scan in Android App (QR button)",
-                                        "Quét bằng nút QR trong app Android",
+                                        "Scan in Android App",
+                                        "Quét bằng app Android",
                                     ))
                                     .small()
                                     .color(p.muted),
                                 );
                                 ui.add_space(6.0);
-                                ui.image((conn_tex.id(), egui::vec2(170.0, 170.0)));
+                                ui.image((conn_tex.id(), egui::vec2(160.0, 160.0)));
                                 if let Some(u) = &self.connect_qr_url {
                                     ui.add_space(4.0);
                                     ui.label(egui::RichText::new(u).small().color(p.muted));
                                 }
                             });
-                            ui.separator();
-                        }
 
+                            cols[1].vertical_centered(|ui| {
+                                ui.strong(self.t("Install Mobile App", "Tải App Android"));
+                                ui.label(
+                                    egui::RichText::new(self.t(
+                                        "Scan with phone camera",
+                                        "Quét bằng camera điện thoại",
+                                    ))
+                                    .small()
+                                    .color(p.muted),
+                                );
+                                ui.add_space(6.0);
+                                if let Some(qr_tex) = &self.mobile_qr_tex {
+                                    ui.image((qr_tex.id(), egui::vec2(160.0, 160.0)));
+                                }
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    if ui.button("Google Play").clicked() {
+                                        let _ = open_url(PLAY_STORE_URL);
+                                    }
+                                    if ui.button("GitHub APK").clicked() {
+                                        let _ = open_url(RELEASES_PAGE_URL);
+                                    }
+                                });
+                            });
+                        });
+                    } else {
                         ui.vertical_centered(|ui| {
                             ui.strong(self.t("Install Mobile App", "Tải App Android"));
-                            ui.label(
-                                egui::RichText::new(self.t(
-                                    "Scan with phone camera:",
-                                    "Quét bằng camera điện thoại:",
-                                ))
-                                .small()
-                                .color(p.muted),
-                            );
                             ui.add_space(6.0);
                             if let Some(qr_tex) = &self.mobile_qr_tex {
-                                ui.image((qr_tex.id(), egui::vec2(170.0, 170.0)));
+                                ui.image((qr_tex.id(), egui::vec2(160.0, 160.0)));
                             }
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
@@ -2019,7 +2056,7 @@ impl eframe::App for OpenDroidCamApp {
                                 }
                             });
                         });
-                    });
+                    }
                 });
             self.show_qr_modal = open;
         }

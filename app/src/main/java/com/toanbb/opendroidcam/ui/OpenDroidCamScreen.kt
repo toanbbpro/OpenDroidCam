@@ -608,7 +608,7 @@ private fun TopStatusBar(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Row 1: Status pill on left, Battery + Action buttons on right (never wraps on narrow screens)
+        // Row 1: Live/Standby on left, Telemetry + Battery pill on right
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -668,6 +668,54 @@ private fun TopStatusBar(
                 }
             }
 
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xFF0E1118).copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, Color(0xFF263044))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${state.resolution.label} • ${state.actualFps} FPS • ${tr(R.string.clients_count, totalClients)}",
+                        color = Color(0xFFE2E8F0),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BatteryStd,
+                            contentDescription = tr(R.string.cd_battery),
+                            tint = Color(0xFF4ADE80),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "${state.batteryPercent}%",
+                            color = Color(0xFFE2E8F0),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+
+        // Row 2: Action buttons (QR Scan, Show QR, PiP, Settings) aligned right below telemetry
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -734,53 +782,6 @@ private fun TopStatusBar(
                             contentDescription = tr(R.string.cd_settings),
                             tint = Color(0xFFE2E8F0),
                             modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Row 2: Right-aligned compact telemetry strip + battery below Settings icon
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color(0xFF0E1118).copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, Color(0xFF263044))
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "${state.resolution.label} • ${state.actualFps} FPS • ${tr(R.string.clients_count, totalClients)}",
-                        color = Color(0xFFE2E8F0),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.BatteryStd,
-                            contentDescription = tr(R.string.cd_battery),
-                            tint = Color(0xFF4ADE80),
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "${state.batteryPercent}%",
-                            color = Color(0xFFE2E8F0),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            softWrap = false
                         )
                     }
                 }

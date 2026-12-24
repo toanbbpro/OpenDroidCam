@@ -2,6 +2,7 @@ use serde::Deserialize;
 use std::fs::File;
 use std::io;
 use std::path::Path;
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
 use std::time::Duration;
 
@@ -90,7 +91,7 @@ pub(crate) fn check_github_update() -> Result<Option<UpdateInfo>, String> {
     }))
 }
 
-pub(crate) fn download_and_launch_update(info: &UpdateInfo) -> Result<String, String> {
+pub(crate) fn download_and_launch_update(info: &UpdateInfo) -> Result<bool, String> {
     let safe_name = Path::new(&info.asset_name)
         .file_name()
         .and_then(|n| n.to_str())
@@ -98,7 +99,7 @@ pub(crate) fn download_and_launch_update(info: &UpdateInfo) -> Result<String, St
 
     if !(safe_name.ends_with(".msi") || safe_name.ends_with(".dmg") || safe_name.ends_with(".pkg")) {
         let _ = open_url(&info.release_url);
-        return Ok(info.release_url.clone());
+        return Ok(false);
     }
 
     let dest = std::env::temp_dir().join(safe_name);
@@ -114,13 +115,31 @@ pub(crate) fn download_and_launch_update(info: &UpdateInfo) -> Result<String, St
     let mut file = File::create(&dest).map_err(|e| format!("Create temp file failed: {e}"))?;
     let mut reader = resp.into_reader();
     io::copy(&mut reader, &mut file).map_err(|e| format!("Write installer failed: {e}"))?;
+    drop(file);
 
     #[cfg(target_os = "windows")]
     {
-        Command::new("msiexec")
-            .args(["/i", &dest.to_string_lossy()])
+        let current_exe = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let msi_path = dest.to_string_lossy().to_string();
+        let script_path = std::env::temp_dir().join("opendroidcam_relaunch.cmd");
+        let relaunch_line = if current_exe.is_empty() {
+            String::new()
+        } else {
+            format!("start \"\" \"{current_exe}\"\r\n")
+        };
+        let script = format!(
+            "@echo off\r\ntimeout /t 1 /nobreak >nul\r\nmsiexec /i \"{msi_path}\" /passive\r\n{relaunch_line}del \"%~f0\" >nul 2>&1\r\n"
+        );
+        std::fs::write(&script_path, script)
+            .map_err(|e| format!("Failed to write update helper: {e}"))?;
+        crate::hidden_command("cmd")
+            .args(["/C", &script_path.to_string_lossy()])
             .spawn()
-            .map_err(|e| format!("Failed to launch msiexec: {e}"))?;
+            .map_err(|e| format!("Failed to launch installer: {e}"))?;
+        return Ok(true);
     }
     #[cfg(target_os = "macos")]
     {
@@ -130,7 +149,8 @@ pub(crate) fn download_and_launch_update(info: &UpdateInfo) -> Result<String, St
             .map_err(|e| format!("Failed to open installer: {e}"))?;
     }
 
-    Ok(dest.to_string_lossy().to_string())
+    #[allow(unreachable_code)]
+    Ok(false)
 }
 
 pub(crate) fn open_url(url: &str) -> Result<(), String> {
