@@ -184,7 +184,6 @@ jobs:
           cp dist/ffmpeg-mac/bin/ffmpeg "${APP_DIR}/Contents/MacOS/ffmpeg"
           cp dist/ffmpeg-mac/bin/ffplay "${APP_DIR}/Contents/MacOS/ffplay"
           chmod +x "${APP_DIR}/Contents/MacOS/ffmpeg" "${APP_DIR}/Contents/MacOS/ffplay"
-          codesign --force --sign - "${APP_DIR}/Contents/MacOS/ffmpeg" "${APP_DIR}/Contents/MacOS/ffplay" || true
           rm -rf dist/ffmpeg-mac client/target/debug
 
           ICONSET="dist/AppIcon.iconset"
@@ -212,9 +211,19 @@ jobs:
             <key>LSMinimumSystemVersion</key><string>11.0</string>
             <key>NSHighResolutionCapable</key><true/>
             <key>NSLocalNetworkUsageDescription</key><string>Open Droid Cam needs local network access to connect to your Android phone webcam over Wi-Fi.</string>
+            <key>NSBonjourServices</key>
+            <array>
+              <string>_opendroidcam._udp</string>
+            </array>
           </dict>
           </plist>
           EOF
+
+          # Sign inside-out so Info.plist (NSLocalNetworkUsageDescription) is sealed into the bundle signature
+          codesign --force --sign - "${APP_DIR}/Contents/MacOS/ffmpeg"
+          codesign --force --sign - "${APP_DIR}/Contents/MacOS/ffplay"
+          codesign --force --sign - --identifier "com.toanbb.opendroidcam.client" "${APP_DIR}"
+          codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 
           mkdir -p dist/dmg_stage
           cp -R "${APP_DIR}" dist/dmg_stage/

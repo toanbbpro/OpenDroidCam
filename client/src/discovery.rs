@@ -11,6 +11,61 @@ use std::time::{Duration, Instant};
 
 const BEACON_PORT: u16 = 4748;
 
+#[cfg(target_os = "macos")]
+pub(crate) fn trigger_macos_local_network_prompt() {
+    use std::ffi::{c_char, c_void};
+
+    #[link(name = "Network", kind = "framework")]
+    extern "C" {
+        fn nw_browse_descriptor_create_bonjour_service(
+            type_: *const c_char,
+            domain: *const c_char,
+        ) -> *mut c_void;
+        fn nw_parameters_create() -> *mut c_void;
+        fn nw_browser_create(descriptor: *mut c_void, parameters: *mut c_void) -> *mut c_void;
+        fn nw_browser_set_queue(browser: *mut c_void, queue: *mut c_void);
+        fn nw_browser_start(browser: *mut c_void);
+        fn nw_browser_cancel(browser: *mut c_void);
+        fn nw_release(object: *mut c_void);
+    }
+
+    extern "C" {
+        fn dispatch_get_global_queue(identifier: isize, flags: usize) -> *mut c_void;
+    }
+
+    thread::spawn(|| unsafe {
+        let service_type = b"_opendroidcam._udp\0";
+        let desc = nw_browse_descriptor_create_bonjour_service(
+            service_type.as_ptr() as *const c_char,
+            std::ptr::null(),
+        );
+        if desc.is_null() {
+            return;
+        }
+        let params = nw_parameters_create();
+        if params.is_null() {
+            nw_release(desc);
+            return;
+        }
+        let browser = nw_browser_create(desc, params);
+        if !browser.is_null() {
+            let queue = dispatch_get_global_queue(0, 0);
+            if !queue.is_null() {
+                nw_browser_set_queue(browser, queue);
+                nw_browser_start(browser);
+                thread::sleep(Duration::from_secs(3));
+                nw_browser_cancel(browser);
+            }
+            nw_release(browser);
+        }
+        nw_release(params);
+        nw_release(desc);
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn trigger_macos_local_network_prompt() {}
+
 #[derive(Debug, Clone)]
 pub(crate) struct DiscoveredDevice {
     pub host: String,

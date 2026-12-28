@@ -1,5 +1,8 @@
 use crate::chroma::{apply_chroma_key, ChromaBackground};
-use crate::discovery::{discover_devices, get_primary_lan_ip, listen_udp_beacons, DiscoveredDevice};
+use crate::discovery::{
+    discover_devices, get_primary_lan_ip, listen_udp_beacons, trigger_macos_local_network_prompt,
+    DiscoveredDevice,
+};
 use crate::mjpeg::MjpegReader;
 use crate::updater::{check_github_update, download_and_launch_update, open_url, UpdateInfo};
 use crate::vcam::{BackendChoice, VirtualCamOutput};
@@ -411,6 +414,7 @@ impl OpenDroidCamApp {
             stream_thread: None,
         };
 
+        trigger_macos_local_network_prompt();
         app.trigger_scan(&cc.egui_ctx);
         app.trigger_update_check(&cc.egui_ctx, true);
         app
@@ -1151,6 +1155,34 @@ impl eframe::App for OpenDroidCamApp {
                                 .inner_margin(egui::Margin::symmetric(8.0, 5.0))
                                 .show(ui, |ui| {
                                     ui.label(egui::RichText::new(err).small().color(p.danger));
+                                    if cfg!(target_os = "macos")
+                                        && (err.contains("os error 65")
+                                            || err.contains("No route to host"))
+                                    {
+                                        ui.add_space(4.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            if ui
+                                                .button(self.t(
+                                                    "Open Local Network Settings",
+                                                    "Mở cài đặt Mạng nội bộ",
+                                                ))
+                                                .clicked()
+                                            {
+                                                let _ = std::process::Command::new("open")
+                                                    .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+                                                    .spawn();
+                                            }
+                                            if ui
+                                                .button(self.t(
+                                                    "Request Permission",
+                                                    "Hiện hộp thoại quyền",
+                                                ))
+                                                .clicked()
+                                            {
+                                                trigger_macos_local_network_prompt();
+                                            }
+                                        });
+                                    }
                                 });
                         } else if !info_msg.is_empty() {
                             ui.add_space(6.0);
