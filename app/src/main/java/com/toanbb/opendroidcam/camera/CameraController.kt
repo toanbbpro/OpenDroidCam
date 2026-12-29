@@ -61,8 +61,104 @@ data class CameraCapabilities(
 
 class CameraController(private val context: Context) {
 
+    internal data class RawCameraCandidate(
+        val cameraId: String,
+        val isFront: Boolean,
+        val focalLength: Float?,
+        val sensorWidthMm: Float?,
+        val sensorHeightMm: Float?
+    )
+
     companion object {
         private const val TAG = "CameraController"
+        private const val FULL_FRAME_DIAGONAL_MM = 43.2666f
+        private const val WIDE_MAX_EQUIV_MM = 20.0f
+        private const val MAIN_MAX_EQUIV_MM = 38.0f
+        private const val TARGET_MAIN_EQUIV_MM = 24.0f
+
+        internal fun equivalent35mmFocalLength(
+            focalMm: Float?,
+            sensorWidthMm: Float?,
+            sensorHeightMm: Float?
+        ): Float? {
+            if (focalMm == null || focalMm <= 0f) return null
+            if (sensorWidthMm == null || sensorHeightMm == null ||
+                sensorWidthMm <= 0f || sensorHeightMm <= 0f
+            ) {
+                return null
+            }
+            val diag = kotlin.math.hypot(sensorWidthMm.toDouble(), sensorHeightMm.toDouble()).toFloat()
+            if (diag <= 0f) return null
+            return focalMm * (FULL_FRAME_DIAGONAL_MM / diag)
+        }
+
+        internal fun classifyLenses(candidates: List<RawCameraCandidate>): List<CameraLensInfo> {
+            val frontCandidate = candidates.firstOrNull { it.isFront && it.cameraId == "1" }
+                ?: candidates.firstOrNull { it.isFront }
+            val frontCam = frontCandidate?.let {
+                CameraLensInfo(
+                    cameraId = it.cameraId,
+                    isFront = true,
+                    label = "Front Camera",
+                    focalLength = it.focalLength,
+                    role = LensRole.FRONT
+                )
+            }
+
+            val rearWithEquiv = candidates
+                .filter { !it.isFront }
+                .map { it to equivalent35mmFocalLength(it.focalLength, it.sensorWidthMm, it.sensorHeightMm) }
+
+            val mainCandidates = rearWithEquiv.filter { (_, eq) ->
+                eq != null && eq >= WIDE_MAX_EQUIV_MM && eq < MAIN_MAX_EQUIV_MM
+            }
+            val pickedMainPair = mainCandidates.firstOrNull { it.first.cameraId == "0" }
+                ?: mainCandidates.minByOrNull { (_, eq) -> kotlin.math.abs((eq ?: TARGET_MAIN_EQUIV_MM) - TARGET_MAIN_EQUIV_MM) }
+                ?: rearWithEquiv.firstOrNull { it.first.cameraId == "0" }
+                ?: rearWithEquiv.firstOrNull { it.second == null }
+                ?: rearWithEquiv.minByOrNull { (_, eq) -> kotlin.math.abs((eq ?: TARGET_MAIN_EQUIV_MM) - TARGET_MAIN_EQUIV_MM) }
+
+            val mainCam = pickedMainPair?.first?.let {
+                CameraLensInfo(
+                    cameraId = it.cameraId,
+                    isFront = false,
+                    label = "Main Camera",
+                    focalLength = it.focalLength,
+                    role = LensRole.MAIN
+                )
+            }
+
+            val mainEquiv = pickedMainPair?.second
+            val remainingRear = rearWithEquiv.filter { (cand, _) ->
+                cand.cameraId != mainCam?.cameraId
+            }
+            val pickedWidePair = remainingRear
+                .filter { (_, eq) -> eq != null && eq < WIDE_MAX_EQUIV_MM }
+                .minByOrNull { (_, eq) -> eq ?: Float.MAX_VALUE }
+                ?: remainingRear
+                    .filter { (cand, eq) ->
+                        eq == null && mainEquiv == null &&
+                            cand.focalLength != null && mainCam?.focalLength != null &&
+                            cand.focalLength < mainCam.focalLength * 0.75f
+                    }
+                    .minByOrNull { (cand, _) -> cand.focalLength ?: Float.MAX_VALUE }
+
+            val wideCam = pickedWidePair?.first?.let {
+                CameraLensInfo(
+                    cameraId = it.cameraId,
+                    isFront = false,
+                    label = "Wide-Angle Camera",
+                    focalLength = it.focalLength,
+                    role = LensRole.WIDE
+                )
+            }
+
+            val lenses = listOfNotNull(mainCam, frontCam, wideCam).toMutableList()
+            if (lenses.isEmpty()) {
+                lenses.add(CameraLensInfo("0", isFront = false, label = "Main Camera", role = LensRole.MAIN))
+            }
+            return lenses
+        }
     }
 
     private val cameraExecutor = Executors.newSingleThreadExecutor()
@@ -153,9 +249,7 @@ class CameraController(private val context: Context) {
 
     fun discoverLenses(): List<CameraLensInfo> {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        var mainCam: CameraLensInfo? = null
-        var frontCam: CameraLensInfo? = null
-        var wideCam: CameraLensInfo? = null
+        val candidates = mutableListOf<RawCameraCandidate>()
 
         try {
             for (id in manager.cameraIdList) {
@@ -164,48 +258,31 @@ class CameraController(private val context: Context) {
                 val isFront = facing == CameraCharacteristics.LENS_FACING_FRONT
                 val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                 val focal = focalLengths?.firstOrNull()
-
-                if (isFront) {
-                    if (frontCam == null) {
-                        frontCam = CameraLensInfo(
-                            cameraId = id,
-                            isFront = true,
-                            label = "Front Camera",
-                            focalLength = focal,
-                            role = LensRole.FRONT
-                        )
-                    }
-                } else {
-                    // Exclude telephoto lenses (> 6.0mm)
-                    if (focal != null && focal > 6.0f) continue
-
-                    if (mainCam == null) {
-                        mainCam = CameraLensInfo(
-                            cameraId = id,
-                            isFront = false,
-                            label = "Main Camera",
-                            focalLength = focal,
-                            role = LensRole.MAIN
-                        )
-                    } else if (wideCam == null && focal != null && focal < 2.8f) {
-                        wideCam = CameraLensInfo(
-                            cameraId = id,
-                            isFront = false,
-                            label = "Wide-Angle Camera",
-                            focalLength = focal,
-                            role = LensRole.WIDE
-                        )
-                    }
-                }
+                val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                val equiv35 = equivalent35mmFocalLength(focal, sensorSize?.width, sensorSize?.height)
+                Log.i(
+                    TAG,
+                    "Camera id=$id front=$isFront focal=${focal}mm sensor=${sensorSize?.width}x${sensorSize?.height}mm equiv35=${equiv35}mm"
+                )
+                candidates.add(
+                    RawCameraCandidate(
+                        cameraId = id,
+                        isFront = isFront,
+                        focalLength = focal,
+                        sensorWidthMm = sensorSize?.width,
+                        sensorHeightMm = sensorSize?.height
+                    )
+                )
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to discover lenses", e)
         }
 
-        val lenses = listOfNotNull(mainCam, frontCam, wideCam).toMutableList()
-        if (lenses.isEmpty()) {
-            lenses.add(CameraLensInfo("0", isFront = false, label = "Main Camera", role = LensRole.MAIN))
-        }
+        val lenses = classifyLenses(candidates)
+        Log.i(
+            TAG,
+            "Selected lenses: " + lenses.joinToString { "${it.role}(id=${it.cameraId},focal=${it.focalLength})" }
+        )
         return lenses
     }
 
